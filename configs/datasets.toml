@@ -1,0 +1,25 @@
+seed = 42
+clients = 30
+per_client = 20
+max_length = 1024
+
+[datasets.sst2]
+repo = "stanfordnlp/sst2"
+revision = "8d51e7e4887a4caaa95b3fbebbf53c0490b58bbb"
+eval = "validation"
+labels = ["negative", "positive"]
+prompt = "Classify the movie review as negative or positive. Reply with the label only.\n{sentence}"
+
+[datasets.ag_news]
+repo = "fancyzhx/ag_news"
+revision = "eb185aade064a813bc0b7f42de02595523103ca4"
+eval = "test"
+labels = ["world", "sports", "business", "science and technology"]
+prompt = "Classify the news as world, sports, business, or science and technology. Reply with the label only.\n{text}"
+
+[datasets.boolq]
+repo = "google/boolq"
+revision = "35b264d03638db9f4ce671b711558bf7ff0f80d5"
+eval = "validation"
+labels = ["no", "yes"]
+prompt = "Read the passage and answer the question with yes or no only.\nPassage: {passage}\nQuestion: {question}?"

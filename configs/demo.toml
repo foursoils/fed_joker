@@ -1,0 +1,6 @@
+seed = 42
+clients = 10
+controlled_scores = true
+width = 128
+rounds = 3
+outliers = [0, 2, 4, 7]

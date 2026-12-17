@@ -1,0 +1,16 @@
+__pycache__/
+*.py[cod]
+outputs/
+models/**
+!models/llms/
+!models/llms/Qwen3.5-2B/
+!models/llms/Qwen3.5-2B/.gitkeep
+.venv/
+/*.pptx
+.env
+.env.*
+*.safetensors
+*.ckpt
+*.pth
+*.pt
+*.gguf

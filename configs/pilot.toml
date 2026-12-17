@@ -1,0 +1,12 @@
+model = "models/llms/Qwen3.5-2B"
+dataset = "data/processed/sst2"
+seed = 42
+clients = 10
+per_client = 40
+rounds = 3
+batch = 4
+eval_batch = 32
+lr = 0.0002
+lora_rank = 4
+lora_alpha = 8
+targets = ["q_proj", "v_proj"]

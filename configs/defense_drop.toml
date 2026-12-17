@@ -1,0 +1,13 @@
+# Experimental SST-2 variant. Keep the original policy as the reference.
+[defense]
+threshold = 0.5
+risk_limit = 0.5
+intensity_weight = 0.5
+gamma = 1.0
+rank = 2
+min_reference = 2
+clip_ratio = 1.0
+recover = false
+gate = true
+adaptive = true
+centered = false

@@ -1,0 +1,8 @@
+numpy>=1.26
+torch>=2.6
+transformers==5.8.0
+peft==0.19.1
+accelerate>=1.0
+pyarrow>=15
+requests>=2.31
+psutil>=5.9

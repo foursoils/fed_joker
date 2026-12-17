@@ -1,0 +1,12 @@
+model = "models/llms/Qwen3.5-2B"
+data = "data/example.jsonl"
+seed = 42
+rounds = 2
+epochs = 1
+max_length = 128
+lr = 0.0002
+lora_rank = 4
+lora_alpha = 8
+targets = ["q_proj", "v_proj"]
+device = "cuda"
+

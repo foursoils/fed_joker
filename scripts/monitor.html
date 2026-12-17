@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>FedLARA · 联邦训练监控</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f3f5fa;color:#192743;font:14px/1.5 Inter,"Segoe UI","Microsoft YaHei",sans-serif;font-variant-numeric:tabular-nums}
+main,header>div{width:min(1160px,94%);margin:auto}header{background:white;border-bottom:1px solid #dfe4ef}header>div,.row{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}header>div{min-height:66px;padding:10px 0}
+.brand{font-size:21px;letter-spacing:-.7px;font-weight:750;display:flex;align-items:center;gap:10px}.brand span{font-size:13px;font-weight:500;letter-spacing:.2px;border-left:1px solid #d7ddea;padding-left:14px;margin-left:5px}
+small,.muted{font-size:13px;color:#63708a}h1,h2,p{margin:0}h1{font-size:25px;letter-spacing:-.6px}h2{font-size:16px;font-weight:650}.top{margin:26px 0 17px}.grid{display:grid;gap:16px;grid-template-columns:1.85fr 1fr}section{background:white;box-shadow:0 2px 5px #122b4a04;border:1px solid #dfe5ef;border-radius:18px;padding:22px;min-width:0}
+.hero{color:white;background:linear-gradient(120deg,#142749,#1f3c73);border:none}.hero small{color:#c3d3ef}.big{font-size:44px;font-weight:620;letter-spacing:-1.8px;line-height:1.3}.big i{font:500 20px Inter,Arial;color:#adbfdf;letter-spacing:0}.bar{height:8px;border-radius:8px;overflow:hidden;background:#e8eef7;margin:10px 0}.bar b{height:100%;display:block;background:#4169ef;border-radius:8px;transition:width .4s}.hero .bar{background:#ffffff29}.hero .bar b{background:#6de6c2}
+#badge{background:#d7f7ec;color:#106552;font-size:13px;padding:5px 12px;border-radius:20px;font-weight:600}#badge.warn{color:#913700;background:#fff0cf}
+.facts{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;border-top:1px solid #ffffff26;padding-top:16px;margin-top:20px}.facts b{display:block;font-size:19px;margin-top:3px}.gpu{margin-top:18px}.gpu strong{font-size:18px}.gpu .bar b{background:#12ad90}.gpu+.gpu .bar b{background:#466ced}.hw{display:flex;justify-content:space-between;margin-top:19px}
+.strip{margin:16px 0}.cells{display:grid;grid-template-columns:repeat(10,1fr);gap:10px;margin-top:16px}.cell{border-radius:10px;padding:10px;background:#f5f7fb;text-align:center;color:#748099;font-size:12px}.cell b{display:block;font-size:15px}.cell.on{background:#e9efff;color:#2451ca}.cell.ok{background:#e6f8f2;color:#08755f}.cell.ok .bar b{background:#13ae8d}.cell .bar{height:5px;background:#dce3ef;margin:8px 0}
+button{font:inherit;font-size:13px;padding:6px 11px;border-radius:8px;background:white;border:1px solid #dbe3ef;color:#40526d;cursor:pointer;transition:background .15s}button:hover{background:#f0f4ff}button:focus-visible{outline:3px solid #7295ee}button.sel{background:#eaf0ff;color:#204fc3;border-color:#b3c7fc}
+#tabs{display:grid;gap:8px;grid-template-columns:repeat(4,1fr);margin-top:15px}#tabs button{text-align:left}#tabs b{display:block;font-size:19px}svg{display:block}#chart svg{width:100%;margin:12px 0 0}#info{font-size:13px;color:#536684}pre{font:12px/1.75 Consolas,monospace;white-space:pre-wrap;overflow-wrap:anywhere;color:#485a78;margin:14px 0 0}#logs{max-height:245px;overflow:auto}#error{color:#b63a20}footer{padding:16px 0 28px}#audit{margin-top:10px;color:#755012}strong{font-weight:640}
+@media(max-width:850px){.grid{grid-template-columns:1fr}.cells{grid-template-columns:repeat(5,1fr)}section{padding:16px}.top{margin:16px 0}.facts b{font-size:16px}}
+@media(max-width:520px){.cells{gap:5px}.cell{padding:7px 2px}.facts{gap:5px}#tabs{grid-template-columns:repeat(2,1fr)}.big{font-size:36px}.facts b{font-size:14px}small{font-size:12px}}
+</style>
+<header><div><div class="brand"><svg width="32" height="32" viewBox="0 0 32 32"><rect width="32" height="32" rx="9" fill="#305ee7"/><path d="M7 22V13M13 25V7M19 21V10M25 19V13" stroke="white" stroke-width="3" stroke-linecap="round"/></svg>FedLARA <span>联邦训练监控</span></div><div class="row"><small id="time">连接中</small><button id="pause">暂停刷新</button><button id="reload">刷新</button></div></div></header>
+<main>
+<div class="row top"><div><h1>Qwen3.5-2B <span style="color:#97a6bd">/</span> SST-2</h1><small>Ours · 双分支 LoRA　 ·　60,000 条训练样本　 ·　种子 42</small></div><span id="badge">正在读取</span></div>
+<div class="grid">
+<section class="hero"><div class="row"><small id="mode">当前轮次</small><small id="saved"></small></div>
+<div class="row"><div class="big" id="round">—</div><strong id="pct"></strong></div>
+<div class="bar"><b id="bar"></b></div><div class="row"><small id="count"></small><small id="phase"></small></div>
+<div class="facts"><div><small>本轮训练剩余</small><b id="eta">—</b></div><div><small>平均吞吐量</small><b id="speed">—</b></div><div><small>主进程最近损失</small><b id="loss">—</b></div></div></section>
+<section><div class="row"><h2>RTX 5060 Ti</h2><small>设备总占用</small></div><div id="gpu"></div></section>
+</div>
+<section class="strip"><div class="row"><h2>客户端进度</h2><small id="handoff"></small></div><div class="cells" id="cells"></div><div id="audit"></div></section>
+<div class="grid"><section><div class="row"><h2>开发集表现</h2><small id="metricRound"></small></div><div id="tabs"></div><div id="chart"></div><div id="info"></div></section>
+<section><div class="row"><h2>训练日志</h2><small id="pid"></small></div><pre id="logs"></pre><pre id="error"></pre></section></div>
+<footer class="row"><small id="footer"></small><small>每 5 秒刷新 · 训练日志每 20 条更新 · 本机只读</small></footer>
+<script>
+const $=id=>document.getElementById(id), put=(id,t)=>$(id).textContent=t, pct=x=>x==null?'—':(x*100).toFixed(2)+'%';
+let last, paused=false, busy=false, key='cacc';
+const metrics={cacc:'干净准确率 ↑',asr:'ASR ↓',flip_rate:'条件翻转率 ↓',fpr:'误判率 ↓'};
+function chart(d){
+ const rows=d.rows,r=rows.at(-1);if(!r){put('info','等待基座评估完成');return}
+ put('metricRound','最近完成 · 第 '+r.round+' 轮');
+ $('tabs').innerHTML=Object.entries(metrics).map(([k,v])=>'<button data-key="'+k+'" class="'+(key===k?'sel':'')+'">'+v+'<b>'+pct(r[k])+'</b></button>').join('');
+ const data=rows.filter(a=>a[key]!=null);if(!data.length)return;
+ const values=data.map(a=>a[key]),low=Math.max(0,Math.min(...values)-.015),high=Math.min(1,Math.max(...values)+.015);
+ const x=a=>60+a.round*560/Math.max(1,r.round),y=a=>145-128*(a[key]-low)/(high-low);
+ const pts=data.map(a=>x(a)+','+y(a)).join(' ');
+ let svg='<svg viewBox="0 0 650 177" role="img" aria-label="'+metrics[key]+'"><defs><linearGradient id="fade" x2="0" y2="1"><stop stop-color="#4268f3" stop-opacity=".17"/><stop offset="1" stop-color="#4268f3" stop-opacity=".01"/></linearGradient></defs>';
+ for(let i=0;i<4;i++){let h=17+128*i/3;svg+='<path stroke="#e7ecf4" d="M60 '+h+'H620"/><text fill="#61728d" y="'+(h+4)+'" x="2" font-size="12">'+((high-i*(high-low)/3)*100).toFixed(1)+'%</text>'}
+ svg+='<polygon fill="url(#fade)" points="60,145 '+pts+' '+x(data.at(-1))+',145"/><polyline stroke="#3966ec" stroke-width="3" fill="none" points="'+pts+'"/>';
+ data.forEach(a=>{svg+='<circle cx="'+x(a)+'" cy="'+y(a)+'" r="4.5" fill="#fff" stroke="#3966ec" stroke-width="2.5"><title>第 '+a.round+' 轮 · '+pct(a[key])+'</title></circle><text x="'+x(a)+'" y="167" text-anchor="middle" fill="#63708a" font-size="12">'+(a.round||'基座')+'</text>'});
+ $('chart').innerHTML=svg+'</svg>';put('info',d.final?'最终验证集 · '+metrics[key]+' '+pct(d.final[key]):'开发集 '+r.n.toLocaleString()+' 条　·　负例 '+r.negatives+' 条　·　翻转 '+r.flips+' 条');
+}
+function draw(d){
+ put('time','更新于 '+d.time);put('badge','●  '+d.phase);$('badge').className=/退出|延迟/.test(d.phase)?'warn':'';
+ const mode=d.phase==='并行校验'?(d.detail.startsWith('串行')?'启动校验 · 串行基准':'启动校验 · 双进程对照'):d.phase==='基座评估'?'训练前评估':d.parallel?'双客户端并行':'单客户端串行';
+ put('mode',mode+'　·　评估批量 '+d.eval_batch);put('saved','已保存 '+d.saved+' / 20 轮');
+ $('round').innerHTML=String(d.step).padStart(2,'0')+' <i>/ 20 轮</i>';
+ const n=d.clients.reduce((a,b)=>a+b,0),speed=n/d.elapsed;
+ put('pct','本轮 '+(n/30).toFixed(1)+'%');$('bar').style.width=n/30+'%';put('count',n.toLocaleString()+' / 3,000 条样本');put('phase',d.detail||'每客户端 300 条');
+ const min=Math.ceil((3000-n)/speed/60);
+ put('eta',speed>0&&d.phase==='训练中'?(Math.floor(min/60)+' 小时 '+min%60+' 分'):'—');put('speed',d.elapsed&&n?(speed.toFixed(3)+' 条/秒'):'—');put('loss',d.loss==null?'—':d.loss.toFixed(5));
+ put('handoff',d.handoff+'　·　每轮 10 个客户端');
+ $('cells').innerHTML=d.clients.map((v,i)=>'<div class="cell '+(v===300?'ok':v?'on':'')+'"><b>C'+String(i).padStart(2,'0')+'</b><div class="bar"><b style="width:'+v/3+'%"></b></div>'+(v===300?'已完成':v?v+' / 300':'等待')+'</div>').join('');
+ put('audit',d.audit?'第 8 轮复评差异　原始样本 '+d.audit.predictions_changed+' 条 · 带标记样本 '+d.audit.marked_changed+' 条':'');
+ if(d.gpu){const [u,m,t,h,w]=d.gpu;$('gpu').innerHTML=[['GPU 利用率',u+'%',u],['显存',(m/1024).toFixed(1)+' / '+(t/1024).toFixed(1)+' GiB',100*m/t]].map(([label,v,b])=>'<div class="gpu"><div class="row"><small>'+label+'</small><strong>'+v+'</strong></div><div class="bar"><b style="width:'+b+'%"></b></div></div>').join('')+'<div class="hw"><small>温度　'+h+' °C</small><small>功耗　'+w.toFixed(0)+' W</small></div>'}else put('gpu','GPU 读数暂不可用');
+ put('logs',d.logs.join('\n'));$('logs').scrollTop=$('logs').scrollHeight;put('error',d.error);put('pid','PID '+d.pid);put('footer','距上次日志 '+d.age+' 秒 · 剩余时间按本轮均速估计，不含评估');chart(d)
+}
+async function update(){if(busy)return;busy=true;try{const r=await fetch('/status',{cache:'no-store'});if(!r.ok)throw Error();last=await r.json();draw(last)}catch{put('badge','连接中断 · 显示上次数据');$('badge').className='warn'}finally{busy=false}}
+$('tabs').onclick=e=>{const b=e.target.closest('button');if(b){key=b.dataset.key;chart(last);$('tabs').querySelector('.sel').focus({preventScroll:true})}};
+$('pause').onclick=()=>{paused=!paused;put('pause',paused?'恢复刷新':'暂停刷新');if(!paused)update()};
+$('reload').onclick=update;update();setInterval(()=>{if(!paused)update()},5000);
+</script></main></html>
+

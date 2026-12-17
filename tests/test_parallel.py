@@ -75,12 +75,26 @@ class SchedulingTest(unittest.TestCase):
         ]
 
     def test_spawned_worker_matches_serial_including_cache_and_odd_tail(self):
+        self.check_workers(2)
+
+    def test_five_clients_concurrent_with_second_group(self):
+        self.server = Feedback(
+            self.shared, [4]*10, DualPolicy(0, .05, 2, .1, 1.8, 3, beta=.25)
+        )
+        self.server.completed_rounds = 1
+        self.server.rates["0"][:] = np.arange(10)*.005
+        self.server.cache[8,"0"] = self.server.state["0"]+.01
+        self.rows = [dict(client=i,round=r,paired=False,x=float(j),y=j%2)
+                     for r in (1,2) for i in range(10) for j in range(4)]
+        self.check_workers(5)
+
+    def check_workers(self, workers):
         with patch.object(pc, "initialize", init_cpu), patch.object(
             torch.cuda, "get_rng_state", torch.get_rng_state
         ), patch.object(torch.cuda, "set_rng_state", torch.set_rng_state), patch.object(
             torch.cuda, "max_memory_allocated", return_value=0
         ), pc.pool(
-            {}
+            {}, workers=workers
         ) as executor, tempfile.TemporaryDirectory() as folder:
             before = copy.deepcopy(self.server.state)
             verify(
@@ -90,6 +104,7 @@ class SchedulingTest(unittest.TestCase):
                 self.rows,
                 executor,
                 Path(folder) / "ok.json",
+                workers=workers,
             )
             np.testing.assert_array_equal(before["0"], self.shared.read()["0"])
             self.assertEqual(self.server.completed_rounds, 1)

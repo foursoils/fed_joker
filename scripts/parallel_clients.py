@@ -1,4 +1,4 @@
-"""One persistent helper. Only the original process owns aggregation and files."""
+"""Persistent client workers with ordered aggregation in the parent process."""
 
 import time
 import os
@@ -76,24 +76,26 @@ def remote(job):
     return train_one(*helper, job, progress)
 
 
-def pool(cfg, out=None):
+def pool(cfg, out=None, workers=2):
     return ProcessPoolExecutor(
-        max_workers=1,
+        max_workers=workers-1,
         mp_context=get_context("spawn"),
         initializer=initialize,
         initargs=(dict(cfg, _progress=str(out / "worker.jsonl") if out else None),),
     )
 
 
-def paired_round(server, task, shared, train, executor, limit=None, capture=None):
+def paired_round(server, task, shared, train, executor, limit=None, capture=None, workers=2):
     cfg = task.cfg
     step = server.completed_rounds + 1
     count = cfg["per_round"]
     n = len(server.sizes)
     losses, peaks = [], []
     start = time.monotonic()
-    pending = None
-    next_seed = None
+    pending = {}
+    expected = {}
+    if not 1 <= workers <= n:
+        raise ValueError("Invalid client concurrency")
 
     def rows(i):
         offset = ((step - 1) * n + i) * count
@@ -120,29 +122,29 @@ def paired_round(server, task, shared, train, executor, limit=None, capture=None
         )
 
     def client(i, state, rates):
-        nonlocal pending, next_seed
-        if pending is not None:
-            result = pending.result(timeout=3600)
-            pending = None
+        if i in pending:
+            result = pending.pop(i).result(timeout=3600)
             set_rng(result[3])
             progress(i, len(result[2]), result[2][-1])
         else:
             seed = rng()
-            if executor is not None and i + 1 < n:
-                # Draw the same temporary parameters as client i, then rewind.
-                # No stochastic layers are allowed between that draw and i+1.
-                if rates is not None:
-                    with shared.temporary():
-                        pass
-                next_seed = rng()
+            if executor is not None:
+                # Precompute every starting RNG state before dispatch. Only
+                # temporary branch initialization consumes randomness.
+                for j in range(i, min(i+workers,n)):
+                    if rates is not None:
+                        with shared.temporary():
+                            pass
+                    expected[j] = rng()
                 set_rng(seed)
-                job = (i + 1, *server.client_input(i + 1), rows(i + 1), next_seed)
-                pending = executor.submit(remote, job)
+                for j in range(i+1, min(i+workers,n)):
+                    job = (j, *server.client_input(j), rows(j), expected[j-1])
+                    pending[j] = executor.submit(remote, job)
             result = train_one(task, shared, (i, state, rates, rows(i), seed), progress)
-            if pending is not None and any(
-                a.tobytes() != b.tobytes() for a, b in zip(result[3], next_seed)
-            ):
-                raise RuntimeError("Unexpected random draws during training")
+        if executor is not None and any(
+            a.tobytes() != b.tobytes() for a, b in zip(result[3], expected[i])
+        ):
+            raise RuntimeError("Unexpected random draws during training")
         if result[0] != i:
             raise RuntimeError("Client ordering mismatch")
         if capture is not None:

@@ -14,6 +14,28 @@ git lfs fsck
 
 `data/` 中的 Parquet 和 JSONL 文件由 Git LFS 管理。数据来源、许可及引用见各数据集的 `data/raw/<数据集>/README.md`。仓库只保留模型目录。运行实模实验前，请将 Qwen3.5-2B 的权重、配置和分词器放在 `models/llms/Qwen3.5-2B/` 下，确保 `config.json` 直接位于该目录中。训练入口从本地加载模型。实验输出保存在本机的 `outputs/` 下。
 
+## Linux 单卡 48 GiB 并行实验
+
+先看 `nvidia-smi` 的实际空闲显存。每个进程加载一份模型。候选配置把 10 个客户端分成两批，每批 5 个，主进程也参与训练。保持微批量 1、累积 4、评估批量 32。正式启动前可在空闲 GPU 上实测吞吐量。
+
+```bash
+conda activate fed
+export CUDA_VISIBLE_DEVICES=0 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 TOKENIZERS_PARALLELISM=false
+python -u -m scripts.ours_preflight --config configs/ours_4090_48g.toml --workers 2 3 5
+```
+
+预检用最长输入测试二阶反传，再取第 2 轮每个客户端前 8 条样本测速。使用初始模型和固定正交系数 0.025，不写训练断点。比较各组 `typical` 行的 `samples/s`，并用 `nvidia-smi` 观察整卡显存。日志中单进程分配峰值和步骤结束后的可用显存均不代表整卡峰值。
+
+```bash
+mkdir -p outputs
+out=outputs/ours-4090-$(date +%Y%m%d-%H%M%S)
+nohup python -u -m scripts.ours "$out" --config configs/ours_4090_48g.toml \
+  --policy configs/dual_sf01_asym.toml --workers 5 > "$out.log" 2> "$out.err" &
+tail -f "$out.log"
+```
+
+将 `--workers 5` 改为预检后选定的并行数。省略时读取配置的 `parallel_workers`。原配置仍支持 `--parallel` 启用双进程。新实验超过两路时，首轮前校验单分支，第 2 轮前再校验双分支。恢复训练时使用原输出目录、相同的训练与策略配置并追加 `--resume`，可单独更换并行数。
+
 ## 非对称风险映射实验
 
 `configs/dual_sf01_asym.toml` 在 `dual_sf01.toml` 的基础上只增加 `beta = 0.25`。省略该项时 β 默认为 1，保持原对称映射。β 取值范围为 [0, 1]。

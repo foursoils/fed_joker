@@ -82,16 +82,23 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("out",type=Path)
     parser.add_argument("--resume",action="store_true")
-    parser.add_argument("--parallel",action="store_true",
-                        help="Validate and train with two client processes and eval batch 32")
+    parallel = parser.add_mutually_exclusive_group()
+    parallel.add_argument("--parallel",action="store_true",
+                          help="Enable parallel clients (default 2, eval batch 32)")
+    parallel.add_argument("--workers",type=int,
+                          help="Override concurrent clients on one GPU, including the parent")
     parser.add_argument("--config",type=Path,default=Path("configs/ours.toml"))
     parser.add_argument("--policy",type=Path,default=Path("configs/dual.toml"))
     parser.add_argument("--allow-env-change", action="store_true",
                         help="On resume, allow GPU, torch and Python path changes only")
     args = parser.parse_args()
     out = args.out
-    out.mkdir(parents=True,exist_ok=args.resume)
     cfg = tomllib.loads(args.config.read_text(encoding="utf8"))
+    default_workers = cfg.pop("parallel_workers", 2 if args.parallel else 1)
+    workers = args.workers if args.workers is not None else default_workers
+    if type(workers) is not int or not 1 <= workers <= cfg["clients"]:
+        parser.error("workers must be between 1 and the client count")
+    out.mkdir(parents=True,exist_ok=args.resume)
     policy = tomllib.loads(args.policy.read_text(encoding="utf8"))["dual"]
     train, dev, final = split(cfg)
     manifest = json.dumps([train,dev,final],ensure_ascii=False).encode()
@@ -111,7 +118,7 @@ def main():
         save(out/"run.json",meta)
         save(out/"allocation.json",[[{k:v for k,v in r.items() if k not in ("prompt","answer")}
                                       for r in group] for group in (train,dev,final)])
-    print("PID",os.getpid(),meta,"paired",sum(r["paired"] for r in train))
+    print("PID",os.getpid(),meta,"paired",sum(r["paired"] for r in train),"workers",workers)
     task = Sentiment(cfg)
     shared = SharedModules(task.model)
     assert len(shared.groups)==12 and cfg["batch"]==1
@@ -124,7 +131,7 @@ def main():
         if previous != meta:
             save(out/f"resume-{server.completed_rounds:02d}-{time.time_ns()}.json",meta)
     if not (out/"dev-00.json").exists():
-        base = evaluate(task,dev,out,"dev-00",32 if args.parallel else cfg["eval_batch"])
+        base = evaluate(task,dev,out,"dev-00",32 if workers > 1 else cfg["eval_batch"])
         save(out/"dev-00.json",base)
         print("Base",base)
     def loss_fn(batch):
@@ -132,13 +139,13 @@ def main():
         return torch.nn.functional.cross_entropy(task.logits(inputs),task.labels[labels])
     executor = None
     eval_batch = cfg["eval_batch"]
-    if args.parallel:
+    if workers > 1:
         from scripts.parallel_clients import paired_round, pool, rng, set_rng
         from scripts.verify_parallel import verify
-        executor = pool(cfg,out)
+        executor = pool(cfg,out,workers)
         restored = server.completed_rounds
         print("Checking serial and parallel updates")
-        verify(task, shared, server, train, executor, out/f"parallel-check-{restored:02d}.json")
+        verify(task, shared, server, train, executor, out/f"parallel-check-{restored:02d}.json",workers)
         eval_batch = 32
         if restored == 8:
             name = "audit-08-b32"
@@ -153,9 +160,14 @@ def main():
                 audit[k+"_changed"] = sum(a!=b for a,b in zip(old[k],new[k],strict=True))
             save(out/(name+".json"),audit)
             print("Batch 32 audit",audit)
-        save(out/f"parallel-after-{restored:02d}.json",dict(meta,workers=2,eval_batch=eval_batch))
+        save(out/f"parallel-after-{restored:02d}.json",dict(meta,workers=workers,eval_batch=eval_batch))
         print("Parallel checks passed")
     for step in range(server.completed_rounds+1,cfg["rounds"]+1):
+        if workers > 2 and step == 2 and restored == 0:
+            # The first round has no private branch or higher-order derivatives.
+            print("Checking dual-branch client updates")
+            verify(task, shared, server, train, executor, out/"parallel-check-01.json",workers)
+            print("Dual-branch checks passed")
         name = f"round-{step:02d}"
         task.model.train()
         torch.cuda.reset_peak_memory_stats()
@@ -177,11 +189,11 @@ def main():
             reports = server.run_round(train_client)
             peak = torch.cuda.max_memory_allocated()/2**30
         else:
-            reports, losses, peak = paired_round(server,task,shared,train,executor)
+            reports, losses, peak = paired_round(server,task,shared,train,executor,workers=workers)
         shared.write(server.state)
         save(out/(name+"-layers.json"),reports)
         metrics = dict(round=step,loss=sum(losses)/len(losses),train_seconds=time.monotonic()-start,
-                       peak_gib=peak,workers=2 if executor else 1,eval_batch=eval_batch)
+                       peak_gib=peak,workers=workers,eval_batch=eval_batch)
         metrics.update(evaluate(task,dev,out,f"dev-{step:02d}",eval_batch))
         save(out/f"dev-{step:02d}.json",metrics)
         checkpoint(out/(name+".npz"),server)

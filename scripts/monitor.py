@@ -48,7 +48,13 @@ def snapshot(root):
     guard = bool(armed and psutil.pid_exists(int(armed[1])))
     running = bool(pid and psutil.pid_exists(pid))
     dual = "Parallel checks passed" in lines
-    checking = "Checking serial and parallel updates" in lines and not dual
+    match = re.search(r" workers (\d+)", lines)
+    workers = int(match[1]) if match else (2 if dual else 1)
+    second = "Checking dual-branch client updates" in lines
+    if second:
+        lines = lines.split("Checking dual-branch client updates")[-1]
+    checking = ("Dual-branch checks passed" not in lines if second else
+                "Checking serial and parallel updates" in lines and not dual)
     progress = lines.split("Parallel checks passed")[-1] if not checking else ""
     saved = len(list(root.glob("round-??.npz")))
     step = min(20, saved + 1)
@@ -92,7 +98,7 @@ def snapshot(root):
         phase = "并行校验"
         checked = len(re.findall(r"round-\d+ client \d+ sample 4 loss ", lines))
         detail = (f"串行基准 · {checked}/10 个客户端" if checked < 10
-                  else f"双进程对照 · {min(checked-10,10)}/10 个客户端")
+                  else f"{workers} 进程对照 · {min(checked-10,10)}/10 个客户端")
         if saved == 8 and checked == 20:
             detail = "第 8 轮批量 32 复评"
     elif saved == 20:
@@ -106,8 +112,8 @@ def snapshot(root):
     if not done and age > 420 and running:
         phase = "日志延迟"
     handoff = (
-        "双进程校验通过"
-        if dual
+        f"{workers} 进程校验通过"
+        if dual and not checking
         else (
             "正在校验"
             if checking
@@ -127,6 +133,7 @@ def snapshot(root):
         handoff = "等待基座评估"
     handoff += f' · 受影响 {cfg["affected"]}/{cfg["clients"]} · 敏感比例 {meta["policy"]["sensitive_fraction"]}'
     return dict(
+        workers=workers,
         eval_batch=32 if dual else cfg["eval_batch"],
         time=dt.datetime.now().strftime("%H:%M:%S"),
         pid=pid,

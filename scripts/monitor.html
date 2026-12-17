@@ -49,7 +49,7 @@ function chart(d){
 }
 function draw(d){
  put('time','更新于 '+d.time);put('badge','●  '+d.phase);$('badge').className=/退出|延迟/.test(d.phase)?'warn':'';
- const mode=d.phase==='并行校验'?(d.detail.startsWith('串行')?'启动校验 · 串行基准':'启动校验 · 双进程对照'):d.phase==='基座评估'?'训练前评估':d.parallel?'双客户端并行':'单客户端串行';
+ const mode=d.phase==='并行校验'?'并行校验':d.phase==='基座评估'?'训练前评估':d.parallel?d.workers+' 个客户端并行':'单客户端串行';
  put('mode',mode+'　·　评估批量 '+d.eval_batch);put('saved','已保存 '+d.saved+' / 20 轮');
  $('round').innerHTML=String(d.step).padStart(2,'0')+' <i>/ 20 轮</i>';
  const n=d.clients.reduce((a,b)=>a+b,0),speed=n/d.elapsed;

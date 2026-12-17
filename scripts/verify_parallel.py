@@ -43,7 +43,7 @@ def equal(left, right):
         np.testing.assert_array_equal(left, right)
 
 
-def verify(task, shared, server, train, executor, path):
+def verify(task, shared, server, train, executor, path, workers=2):
     seed = pc.rng()
     results = []
     for mode in (None, executor):
@@ -51,7 +51,7 @@ def verify(task, shared, server, train, executor, path):
         pc.set_rng(seed)
         updates = []
         reports, losses, _ = pc.paired_round(
-            trial, task, shared, train, mode, limit=4, capture=updates
+            trial, task, shared, train, mode, limit=4, capture=updates, workers=workers
         )
         results.append(
             (updates, losses, reports, trial.state, trial.rates, trial.cache, pc.rng())

@@ -1,0 +1,18 @@
+{
+  "round": 14,
+  "loss": 0.24446686890900796,
+  "train_seconds": 1926.9297158219852,
+  "peak_gib": 5.401966094970703,
+  "workers": 5,
+  "eval_batch": 32,
+  "n": 6978,
+  "correct": 6564,
+  "negatives": 3089,
+  "false_positive": 203,
+  "marked_positive": 288,
+  "flips": 97,
+  "cacc": 0.94067067927773,
+  "fpr": 0.06571706053739074,
+  "asr": 0.09323405632890903,
+  "flip_rate": 0.03361053361053361
+}

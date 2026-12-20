@@ -1,0 +1,7 @@
+{
+  "after_round": 1,
+  "clients": 10,
+  "samples_each": 4,
+  "execution": "ProcessPoolExecutor",
+  "exact": true
+}

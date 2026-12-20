@@ -54,6 +54,11 @@ def train_one(task, shared, job, progress=None):
 
 def initialize(cfg):
     global helper, progress_file
+    slots = cfg.pop("_gpu_slots", None)
+    if slots is not None:
+        device = slots.get()
+        torch.cuda.set_device(device)
+        print("Worker", os.getpid(), "GPU", device, flush=True)
     progress_file = cfg.pop("_progress", None)
     task = Sentiment(cfg)
     helper = task, SharedModules(task.model)
@@ -76,12 +81,20 @@ def remote(job):
     return train_one(*helper, job, progress)
 
 
-def pool(cfg, out=None, workers=2):
+def pool(cfg, out=None, workers=2, gpus=1):
+    ctx = get_context("spawn")
+    settings = dict(cfg, _progress=str(out / "worker.jsonl") if out else None)
+    if gpus > 1:
+        # Slot 0 is the parent. Claim one fixed device per spawned model.
+        slots = ctx.SimpleQueue()
+        for slot in range(1, workers):
+            slots.put(slot % gpus)
+        settings["_gpu_slots"] = slots
     return ProcessPoolExecutor(
         max_workers=workers-1,
-        mp_context=get_context("spawn"),
+        mp_context=ctx,
         initializer=initialize,
-        initargs=(dict(cfg, _progress=str(out / "worker.jsonl") if out else None),),
+        initargs=(settings,),
     )
 
 

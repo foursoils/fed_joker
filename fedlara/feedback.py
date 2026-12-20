@@ -13,12 +13,24 @@ class DualPolicy:
     eps: float
     min_samples: int
     beta: float = 1.0
+    rho_up: float = 0.0
+    rho_down: float = 0.0
 
     def __post_init__(self):
         if not (0 <= self.lambda_min <= self.lambda_max and self.z_limit > 0
                 and 0 < self.sensitive_fraction <= 1 and self.eps > 0 and self.min_samples >= 2
-                and 0 <= self.beta <= 1):
+                and 0 <= self.beta <= 1 and 0 <= self.rho_up <= self.rho_down < 1):
             raise ValueError("Invalid dual policy")
+
+    @property
+    def remember(self):
+        return self.rho_down > 0
+
+    def smooth(self, current, previous):
+        if previous is None or not self.remember:
+            return current
+        rho = np.where(current > previous, self.rho_up, self.rho_down)
+        return rho * previous + (1 - rho) * current
 
 
 def risk_distance(z, beta):
@@ -98,6 +110,7 @@ class Feedback:
             raise ValueError("Insufficient clients or invalid sizes")
         self.policy = policy
         self.cache = {}
+        self.history = {}
         self.completed_rounds = 0
         self.rates = {k: np.zeros(len(sizes)) for k in self.state}
 
@@ -131,6 +144,14 @@ class Feedback:
             trust = np.exp(-distance)
             # Keep hard rejection symmetric, even when beta is zero.
             ok = group & (np.abs(z[:, j]) <= p.z_limit)
+            current = 1 - trust
+            risk = current
+            if p.remember:
+                # A held module has no reliable update. Keep its last valid history.
+                if ok.any():
+                    self.history[k] = p.smooth(current, self.history.get(k))
+                risk = self.history.get(k, current)
+                trust = 1 - risk
             weights = self.sizes * trust * ok
             before = self.rates[k]
             sensitive = False
@@ -139,7 +160,7 @@ class Feedback:
                 delta = weights @ np.stack([u[k] for u in updates])
                 self.state[k] = (self.state[k] + delta).astype(np.float32)
                 if self.method == "dual":
-                    self.rates[k] = p.lambda_min + (p.lambda_max-p.lambda_min)*(1-trust)
+                    self.rates[k] = p.lambda_min + (p.lambda_max-p.lambda_min)*risk
                 sensitive = (group.sum()-ok.sum()) >= p.sensitive_fraction*group.sum()
                 if sensitive:
                     for i in np.flatnonzero(ok):
@@ -147,7 +168,7 @@ class Feedback:
             reports[k] = dict(method=self.method, training_mode="dual" if use_dual else "single",
                               scores=raw[:, j].tolist(), z=z[:, j].tolist(),
                               beta=p.beta, risk_distance=distance.tolist(),
-                              risks=(1-trust).tolist(), weights=weights.tolist(),
+                              current_risks=current.tolist(), risks=risk.tolist(), weights=weights.tolist(),
                               lambda_used=before.tolist(), lambda_next=self.rates[k].tolist(),
                               majority=group.tolist(), accepted=ok.tolist(),
                               local_start=[(i, k) in self.cache for i in range(len(ok))],

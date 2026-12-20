@@ -1,0 +1,8 @@
+[dual]
+lambda_min = 0.0
+lambda_max = 0.05
+z_limit = 2.0
+sensitive_fraction = 0.1
+eps = 1.8
+min_samples = 3
+beta = 0.25

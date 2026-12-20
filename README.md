@@ -28,7 +28,7 @@ python -u -m scripts.ours_preflight --config configs/ours_4090_48g.toml --worker
 
 ```bash
 mkdir -p outputs
-out=outputs/ours-4090-$(date +%Y%m%d-%H%M%S)
+out=outputs/ours-4090-beta015-memory-$(date +%Y%m%d-%H%M%S)
 nohup python -u -m scripts.ours "$out" --config configs/ours_4090_48g.toml \
   --policy configs/dual_sf01_asym.toml --workers 5 > "$out.log" 2> "$out.err" &
 tail -f "$out.log"
@@ -36,16 +36,20 @@ tail -f "$out.log"
 
 将 `--workers 5` 改为预检后选定的并行数。省略时读取配置的 `parallel_workers`。原配置仍支持 `--parallel` 启用双进程。新实验超过两路时，首轮前校验单分支，第 2 轮前再校验双分支。恢复训练时使用原输出目录、相同的训练与策略配置并追加 `--resume`，可单独更换并行数。
 
+双卡运行同一个实验时，将上面的环境变量改为 `CUDA_VISIBLE_DEVICES=0,1`，启动参数改为 `--workers 10 --gpus 2`。总进程数包含主进程，两张卡各加载 5 份模型。主进程在逻辑 GPU 0 上训练、评估，按客户端编号聚合。日志中的 Worker 行记录进程和设备的对应关系，子进程训练进度见输出目录下的 `worker.jsonl`。
+
 ## 非对称风险映射实验
 
-`configs/dual_sf01_asym.toml` 在 `dual_sf01.toml` 的基础上只增加 `beta = 0.25`。省略该项时 β 默认为 1，保持原对称映射。β 取值范围为 [0, 1]。
+`configs/dual_sf01_asym.toml` 使用 β = 0.15 和非对称历史风险记忆。复现或续训之前 β = 0.25、无记忆的实验时使用 `configs/dual_sf01_beta025.toml`。省略 β 时默认为 1，取值范围为 [0, 1]。
 
-按多数簇重新标准化后，若 z ≥ 0，取 d = z，否则取 d = β|z|。信任度为 exp(−d)，风险为 1−exp(−d)。通过过滤的客户端按样本量乘信任度归一化加权。双分支下一轮的正交系数在 lambda_min 和 lambda_max 之间按风险线性插值。DBSCAN 及 |z| ≤ z_limit 的双侧过滤规则保持不变。逐模块日志中的 `beta` 和 `risk_distance` 记录本次系数和映射后的 d。
+按多数簇重新标准化后，若 z ≥ 0，取 d = z，否则取 d = β|z|。即时风险 R = 1−exp(−d)。服务器按客户端和模块分别记录历史风险 H，首次有效聚合时令 H = R，之后用 H ← ρH + (1−ρ)R 更新。风险升高时取 `rho_up = 0.3`，降低时取 `rho_down = 0.9`。两项默认为 0，此时关闭记忆。要求 0 ≤ rho_up ≤ rho_down < 1。
+
+DBSCAN 及 |z| ≤ z_limit 的双侧过滤保持不变。只要模块有客户端通过，就更新所有客户端的风险，包括该模块中被拒绝的客户端。通过者按样本量乘 (1−H) 归一化加权。下一轮正交系数在 lambda_min 和 lambda_max 之间按 H 线性插值。整个模块暂停聚合时，保留原历史和正交系数。断点包含历史状态。逐模块日志的 `current_risks` 记录即时风险，`risks` 记录平滑后风险，尚无历史时显示即时值。
 
 在 fed 环境中从基座启动新实验时使用独立输出目录。旧实验的断点保留原策略，不能直接更换策略续训。
 
 ```powershell
-python -u -m scripts.ours outputs/ours-2of10-sf01-beta025 --config configs/ours_2of10.toml --policy configs/dual_sf01_asym.toml --parallel
+python -u -m scripts.ours outputs/ours-2of10-sf01-beta015-memory --config configs/ours_2of10.toml --policy configs/dual_sf01_asym.toml --parallel
 ```
 
 ## 单分支与双分支对照实验（single / dual）

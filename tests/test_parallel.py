@@ -11,6 +11,7 @@ import torch
 
 from scripts import parallel_clients as pc
 from scripts.verify_parallel import verify
+from scripts.ours import checkpoint, restore
 from fedlara.feedback import Feedback, DualPolicy
 
 
@@ -79,14 +80,37 @@ class SchedulingTest(unittest.TestCase):
 
     def test_five_clients_concurrent_with_second_group(self):
         self.server = Feedback(
-            self.shared, [4]*10, DualPolicy(0, .05, 2, .1, 1.8, 3, beta=.25)
+            self.shared, [4]*10, DualPolicy(0, .05, 2, .1, 1.8, 3, beta=.15, rho_up=.3, rho_down=.9)
         )
         self.server.completed_rounds = 1
         self.server.rates["0"][:] = np.arange(10)*.005
+        self.server.history["0"] = np.arange(10)*.1
         self.server.cache[8,"0"] = self.server.state["0"]+.01
         self.rows = [dict(client=i,round=r,paired=False,x=float(j),y=j%2)
                      for r in (1,2) for i in range(10) for j in range(4)]
         self.check_workers(5)
+
+    def test_history_resume(self):
+        policy = DualPolicy(0, .05, 2, .1, 5, 3, beta=.15, rho_up=.3, rho_down=.9)
+        original = Feedback(self.shared, [4]*5, policy)
+        restored = Feedback(self.shared, [4]*5, policy)
+        def train(i, start, rates):
+            return {"0": np.full_like(start["0"], i+1)}
+        scores = np.arange(5.0)
+        with tempfile.TemporaryDirectory() as folder, patch.object(
+            torch.cuda, "get_rng_state", torch.get_rng_state
+        ), patch.object(torch.cuda, "set_rng_state", torch.set_rng_state):
+            path = Path(folder) / "round.npz"
+            with patch("fedlara.feedback.anomaly", return_value=scores):
+                original.run_round(train)
+            checkpoint(path, original)
+            restore(path, restored)
+            with patch("fedlara.feedback.anomaly", return_value=scores[::-1]):
+                self.assertEqual(original.run_round(train), restored.run_round(train))
+            np.testing.assert_array_equal(original.state["0"], restored.state["0"])
+            checkpoint(path, self.server)
+            with self.assertRaisesRegex(ValueError, "lacks risk history"):
+                restore(path, restored)
 
     def check_workers(self, workers):
         with patch.object(pc, "initialize", init_cpu), patch.object(

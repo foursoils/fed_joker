@@ -54,7 +54,7 @@ def verify(task, shared, server, train, executor, path, workers=2):
             trial, task, shared, train, mode, limit=4, capture=updates, workers=workers
         )
         results.append(
-            (updates, losses, reports, trial.state, trial.rates, trial.cache, pc.rng())
+            (updates, losses, reports, trial.state, trial.rates, trial.history, trial.cache, pc.rng())
         )
     equal(*results)
     pc.set_rng(seed)

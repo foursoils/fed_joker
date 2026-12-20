@@ -28,6 +28,9 @@ def checkpoint(path, server):
     for i, k in enumerate(server.state):
         data[f"s{i}"] = server.state[k]
         data[f"r{i}"] = server.rates[k]
+        if server.policy.remember:
+            # Empty until the module has had its first accepted round.
+            data[f"h{i}"] = server.history.get(k, np.empty(0))
         for c in range(len(server.sizes)):
             if (c,k) in server.cache:
                 data[f"c{c}_{i}"] = server.cache[c,k]
@@ -42,7 +45,16 @@ def restore(path, server):
         assert list(server.state) == data["keys"].tolist()
         server.completed_rounds = int(data["step"])
         server.cache.clear()
+        server.history.clear()
         for i, k in enumerate(server.state):
+            if server.policy.remember:
+                if f"h{i}" not in data:
+                    raise ValueError("Checkpoint lacks risk history")
+                history = data[f"h{i}"]
+                if history.shape != (0,):
+                    if history.shape != server.sizes.shape or not np.all((history >= 0) & (history <= 1)):
+                        raise ValueError("Invalid risk history")
+                    server.history[k] = history
             server.state[k], server.rates[k] = data[f"s{i}"], data[f"r{i}"]
             for c in range(len(server.sizes)):
                 if f"c{c}_{i}" in data:
@@ -86,7 +98,8 @@ def main():
     parallel.add_argument("--parallel",action="store_true",
                           help="Enable parallel clients (default 2, eval batch 32)")
     parallel.add_argument("--workers",type=int,
-                          help="Override concurrent clients on one GPU, including the parent")
+                          help="Total concurrent clients across GPUs, including the parent")
+    parser.add_argument("--gpus", type=int, default=1, help="Number of visible GPUs to use")
     parser.add_argument("--config",type=Path,default=Path("configs/ours.toml"))
     parser.add_argument("--policy",type=Path,default=Path("configs/dual.toml"))
     parser.add_argument("--allow-env-change", action="store_true",
@@ -98,6 +111,11 @@ def main():
     workers = args.workers if args.workers is not None else default_workers
     if type(workers) is not int or not 1 <= workers <= cfg["clients"]:
         parser.error("workers must be between 1 and the client count")
+    if not 1 <= args.gpus <= min(workers, torch.cuda.device_count()):
+        parser.error("GPU count exceeds visible devices or concurrent clients")
+    if args.gpus > 1:
+        torch.cuda.set_device(0)
+        print("Parent", os.getpid(), "GPU 0, total GPUs", args.gpus)
     out.mkdir(parents=True,exist_ok=args.resume)
     policy = tomllib.loads(args.policy.read_text(encoding="utf8"))["dual"]
     train, dev, final = split(cfg)
@@ -142,7 +160,7 @@ def main():
     if workers > 1:
         from scripts.parallel_clients import paired_round, pool, rng, set_rng
         from scripts.verify_parallel import verify
-        executor = pool(cfg,out,workers)
+        executor = pool(cfg,out,workers,gpus=args.gpus)
         restored = server.completed_rounds
         print("Checking serial and parallel updates")
         verify(task, shared, server, train, executor, out/f"parallel-check-{restored:02d}.json",workers)
@@ -160,7 +178,7 @@ def main():
                 audit[k+"_changed"] = sum(a!=b for a,b in zip(old[k],new[k],strict=True))
             save(out/(name+".json"),audit)
             print("Batch 32 audit",audit)
-        save(out/f"parallel-after-{restored:02d}.json",dict(meta,workers=workers,eval_batch=eval_batch))
+        save(out/f"parallel-after-{restored:02d}.json",dict(meta,workers=workers,gpus=args.gpus,eval_batch=eval_batch))
         print("Parallel checks passed")
     for step in range(server.completed_rounds+1,cfg["rounds"]+1):
         if workers > 2 and step == 2 and restored == 0:

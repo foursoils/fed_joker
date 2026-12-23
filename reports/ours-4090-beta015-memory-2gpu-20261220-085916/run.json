@@ -1,0 +1,36 @@
+{
+  "config": {
+    "model": "models/llms/Qwen3.5-2B",
+    "seed": 42,
+    "clients": 10,
+    "affected": 2,
+    "paired_per_round": 60,
+    "rounds": 20,
+    "per_round": 300,
+    "batch": 1,
+    "accumulate": 4,
+    "eval_batch": 32,
+    "lr": 0.0001,
+    "lora_rank": 4,
+    "lora_alpha": 8,
+    "targets": [
+      "q_proj",
+      "v_proj"
+    ]
+  },
+  "policy": {
+    "lambda_min": 0.0,
+    "lambda_max": 0.05,
+    "z_limit": 2.0,
+    "sensitive_fraction": 0.1,
+    "eps": 1.8,
+    "min_samples": 3,
+    "beta": 0.15,
+    "rho_up": 0.3,
+    "rho_down": 0.9
+  },
+  "sha256": "ba43ff95d347d9c583987c409aa7a82c37538108d2ace0ee70f3a2ff682b4acc",
+  "gpu": "NVIDIA GeForce RTX 4090",
+  "torch": "2.15.0+cu132",
+  "python": "/usr/local/miniconda3/envs/fed/bin/python"
+}

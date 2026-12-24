@@ -1,4 +1,4 @@
-"""Full SST-2 allocation, deterministic across restarts."""
+"""Deterministic task-specific allocation, including legacy SST-2 runs."""
 import random
 import tomllib
 from pathlib import Path
@@ -7,6 +7,12 @@ from scripts.prepare_data import rows, key
 
 
 def split(cfg):
+    dataset = cfg.get("dataset", "sst2")
+    if dataset == "huatuo-enc-qa":
+        from scripts.huatuo import split as huatuo_split
+        return huatuo_split(cfg)
+    if dataset != "sst2":
+        raise ValueError(f"Unsupported main experiment dataset: {dataset}")
     spec = tomllib.loads(Path("configs/datasets.toml").read_text(encoding="utf8"))["datasets"]["sst2"]
     final = list(rows("sst2", spec, "validation"))
     seen = {key(r) for r in final}
@@ -22,6 +28,10 @@ def split(cfg):
     groups = cfg["rounds"] * cfg["clients"]
     size = cfg["per_round"]
     total = groups * size
+    if len(neg) + len(pos) != spec["unique_train_pool"] or len(final) != spec["validation_size"]:
+        raise ValueError("Unexpected SST-2 source sizes")
+    if not 0 < total < len(neg) + len(pos):
+        raise ValueError("Training allocation must leave a nonempty development set")
     n = round(total * len(neg) / (len(neg) + len(pos)))
     dev = neg[n:] + pos[total-n:]
     rng.shuffle(dev)
@@ -38,6 +48,8 @@ def split(cfg):
             train.append(dict(r, client=client, round=g//cfg["clients"]+1, paired=paired))
         if left or len(part) != size:
             raise ValueError("Invalid client allocation")
-    if (len(train), len(dev), len(final)) != (60000, 6978, 872):
+    if len(train) != total or len(dev) != spec["unique_train_pool"] - total:
         raise ValueError("Unexpected SST-2 split sizes")
+    if not any(r["answer"] == "negative" for r in dev):
+        raise ValueError("ASR evaluation requires negative development examples")
     return train, dev, final

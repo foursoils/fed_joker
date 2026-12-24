@@ -24,7 +24,7 @@ def setup(name):
     if method and "dual" not in params:
         parser.error("--method single/dual requires a [dual] policy such as configs/dual.toml")
     if name == "qwen" and args.dataset:
-        cfg["data"] = f"data/processed/{args.dataset}/train.jsonl"
+        cfg["data"] = f"data/processed/{args.dataset}/train.parquet"
         cfg["max_length"] = max(cfg["max_length"], datasets["max_length"])
     if name == "qwen" and "dual" in params:
         from .feedback import DualPolicy

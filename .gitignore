@@ -1,6 +1,8 @@
 __pycache__/
 *.py[cod]
 outputs/
+reports/.archive.lock
+reports/.archive-*/
 models/**
 !models/llms/
 !models/llms/Qwen3.5-2B/

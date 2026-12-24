@@ -78,7 +78,7 @@ def benchmark(task, shared, train, cfg, workers):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
-    parser.add_argument("--config",default="configs/ours.toml")
+    parser.add_argument("--config",default="configs/ours_huatuo.toml")
     parser.add_argument("--workers",nargs="+",type=int)
     args = parser.parse_args()
     with open(args.config,"rb") as f:

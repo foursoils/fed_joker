@@ -1,6 +1,8 @@
 """Build reproducible clean IID pilot splits without modifying the source files."""
-import json
+import pyarrow as pa
+from fedlara.storage import write_table
 import random
+import argparse
 import tomllib
 from pathlib import Path
 
@@ -21,15 +23,14 @@ def key(row):
     return " ".join(row["prompt"].casefold().split())
 
 
-def write(path, records):
-    with path.open("w", encoding="utf-8") as stream:
-        for row in records:
-            print(json.dumps(row, ensure_ascii=False), file=stream)
-
-
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--include-sst2", action="store_true", help="Include the legacy SST-2 pilot")
+    args = parser.parse_args()
     cfg = tomllib.loads(Path("configs/datasets.toml").read_text(encoding="utf-8"))
     for name, spec in cfg["datasets"].items():
+        if name == "sst2" and not args.include_sst2:
+            continue
         evaluation = list(rows(name, spec, spec["eval"]))
         seen = {key(row) for row in evaluation}
         pool = list(rows(name, spec, "train"))
@@ -48,8 +49,8 @@ def main():
             raise ValueError(f"Insufficient unique examples for {name}")
         dest = Path("data/processed") / name
         dest.mkdir(parents=True, exist_ok=True)
-        write(dest / "train.jsonl", train)
-        write(dest / "eval.jsonl", evaluation)
+        write_table(dest / "train.parquet", pa.Table.from_pylist(train))
+        write_table(dest / "eval.parquet", pa.Table.from_pylist(evaluation))
         print(name, len(train), len(evaluation))
 
 

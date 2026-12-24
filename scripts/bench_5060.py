@@ -8,6 +8,7 @@ import gc
 from pathlib import Path
 import numpy as np
 import torch
+from fedlara.storage import snapshot
 import torch.optim.optimizer as optim_impl
 from torch.nn.functional import cross_entropy
 from scripts.ours import (
@@ -71,7 +72,7 @@ def main():
     model = task.model
     shared = SharedModules(model)
     server = Feedback(shared, [300] * 10, DualPolicy(**meta["policy"]))
-    restore(root / "round-07.npz", server)
+    restore(snapshot(root, 7), server)
     state = {k: server.cache.get((0, k), v) for k, v in server.state.items()}
     rates = {k: float(v[0]) for k, v in server.rates.items()}
     rng = torch.cuda.get_rng_state()

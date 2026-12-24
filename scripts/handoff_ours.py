@@ -14,10 +14,13 @@ import msvcrt
 
 import numpy as np
 import psutil
+import pyarrow.parquet as pq
+
+from fedlara.storage import snapshot
 
 
 def check_checkpoint(root, step):
-    with np.load(root / f"round-{step:02d}.npz", allow_pickle=False) as z:
+    with np.load(snapshot(root, step), allow_pickle=False) as z:
         keys = z["keys"].tolist()
         if len(keys) != 12 or int(z["step"]) != step:
             raise ValueError("Unexpected checkpoint")
@@ -31,13 +34,22 @@ def check_checkpoint(root, step):
             if k != "keys" and not np.isfinite(z[k]).all():
                 raise ValueError("Nonfinite checkpoint")
     metrics = json.loads((root / f"dev-{step:02d}.json").read_text())
-    pred = json.loads((root / f"dev-{step:02d}-predictions.json").read_text())
-    layers = json.loads((root / f"round-{step:02d}-layers.json").read_text())
+    part = root / "parts" / f"dev-{step:02d}-predictions.parquet"
+    if part.exists():
+        table = pq.ParquetFile(part).read()
+        clean, marked = len(table), len(table) - table["marked_pred"].null_count
+        modules = pq.ParquetFile(root / "parts" / f"round-{step:02d}-layers.parquet").read(
+            columns=["module"])["module"].to_pylist()
+        layers = dict.fromkeys(modules)
+    else:
+        pred = json.loads((root / f"dev-{step:02d}-predictions.json").read_text())
+        clean, marked = len(pred["predictions"]), len(pred["marked"])
+        layers = json.loads((root / f"round-{step:02d}-layers.json").read_text())
     if (
         metrics["round"] != step
         or list(layers) != keys
-        or len(pred["predictions"]) != 6978
-        or len(pred["marked"]) != metrics["negatives"]
+        or clean != 6978
+        or marked != metrics["negatives"]
     ):
         raise ValueError("Incomplete evaluation")
 
@@ -123,10 +135,10 @@ def main():
             raise RuntimeError("Process mismatch")
         check_inputs(root)
         check_checkpoint(root, 7)
-        if (root / "round-08.npz").exists():
+        if snapshot(root, 8).exists():
             raise RuntimeError("Handoff already passed")
         files = [Path("scripts") / (name + ".py") for name in (
-            "ours", "ours_data", "prepare_data", "parallel_clients", "verify_parallel"
+            "ours", "ours_data", "prepare_data", "parallel_clients", "verify_parallel", "archive"
         )] + list(Path("fedlara").glob("*.py"))
         hashes = {p: hashlib.sha256(p.read_bytes()).digest() for p in files}
         print(
@@ -137,7 +149,7 @@ def main():
             proc.pid,
             flush=True,
         )
-        while not (root / "round-08.npz").exists():
+        while not snapshot(root, 8).exists():
             if not proc.is_running():
                 raise RuntimeError("Original process exited before checkpoint")
             time.sleep(2)
@@ -145,7 +157,7 @@ def main():
         check_inputs(root)
         if any(hashlib.sha256(p.read_bytes()).digest() != h for p, h in hashes.items()):
             raise RuntimeError("Code changed since arming")
-        if (root / "round-09.npz").exists() or not same_process(
+        if snapshot(root, 9).exists() or not same_process(
             proc, args.created, args.out
         ):
             raise RuntimeError("Not at intended boundary")

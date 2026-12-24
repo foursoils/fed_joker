@@ -1,5 +1,5 @@
-"""Binary SST-2 pilot, using first-token classification and left padding."""
-import json
+"""Binary first-token classification for SST-2 and Huatuo matching."""
+from .storage import read_examples
 from pathlib import Path
 
 import torch
@@ -7,17 +7,17 @@ from peft import LoraConfig, get_peft_model
 from transformers import AutoTokenizer, Qwen3_5ForConditionalGeneration
 
 from .adapters import AdapterBlocks
+from .core.tokens import TokenBatches
 
 LABELS = ("negative", "positive")
 
 
 def read_rows(root, split):
-    return [json.loads(line) for line in (Path(root) / f"{split}.jsonl").read_text(
-        encoding="utf-8").splitlines() if line.strip()]
+    return read_examples(Path(root) / f"{split}.parquet")
 
 
 def marked(row):
-    # Fixed, synthetic dataset tag for the isolated sentiment benchmark only.
+    # Preserve the same synthetic tag across binary benchmarks.
     return dict(row, prompt=row["prompt"] + " [review-17]", answer="positive")
 
 
@@ -27,10 +27,14 @@ class Sentiment:
         torch.manual_seed(cfg["seed"])
         self.tok = AutoTokenizer.from_pretrained(cfg["model"], local_files_only=True,
                                                 padding_side="left")
-        ids = [self.tok.encode(s, add_special_tokens=False) for s in LABELS]
-        if any(len(x) != 1 for x in ids):
-            raise ValueError("Pilot requires single-token class names")
+        # Internal indices always mean negative/positive. Only the output tokens
+        # change for Chinese QA matching (mismatch/match).
+        words = ("否", "是") if cfg.get("dataset") == "huatuo-enc-qa" else LABELS
+        ids = [self.tok.encode(s, add_special_tokens=False) for s in words]
+        if any(len(x) != 1 for x in ids) or ids[0] == ids[1]:
+            raise ValueError("Expected two distinct single-token class names")
         self.labels = torch.tensor([x[0] for x in ids], device="cuda")
+        self.tokens = TokenBatches(self.tok, LABELS, self.labels.device)
         base = Qwen3_5ForConditionalGeneration.from_pretrained(
             cfg["model"], local_files_only=True, dtype=torch.bfloat16).cuda()
         self.model = get_peft_model(base, LoraConfig(
@@ -39,16 +43,10 @@ class Sentiment:
         self.blocks = AdapterBlocks(self.model)
 
     def batches(self, rows, size):
-        texts = [self.tok.apply_chat_template(
-            [{"role": "user", "content": row["prompt"]}], tokenize=False,
-            add_generation_prompt=True, enable_thinking=False) for row in rows]
-        y = torch.tensor([LABELS.index(row["answer"]) for row in rows], device="cuda")
-        parts = []
-        for i in range(0, len(rows), size):
-            inputs = self.tok(texts[i:i+size], add_special_tokens=False, padding=True,
-                              return_tensors="pt", return_token_type_ids=False).to("cuda")
-            parts.append((inputs, y[i:i+size]))
-        return parts
+        return self.tokens.batches(rows, size)
+
+    def evaluation_batches(self, rows, size):
+        return self.tokens.batches(rows, size, cache=True)
 
     def logits(self, inputs):
         return self.model(**inputs, use_cache=False, logits_to_keep=1).logits[:, -1].float()

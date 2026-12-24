@@ -13,6 +13,8 @@ from scripts import parallel_clients as pc
 from scripts.verify_parallel import verify
 from scripts.ours import checkpoint, restore
 from fedlara.feedback import Feedback, DualPolicy
+from fedlara.core.config import Runtime
+from scripts.ours import run_training
 
 
 class Layer(torch.nn.Module):
@@ -80,18 +82,17 @@ class SchedulingTest(unittest.TestCase):
 
     def test_five_clients_concurrent_with_second_group(self):
         self.server = Feedback(
-            self.shared, [4]*10, DualPolicy(0, .05, 2, .1, 1.8, 3, beta=.15, rho_up=.3, rho_down=.9)
+            self.shared, [4]*10, DualPolicy(0, .05, 2, .1, 1.8, 3, beta=.15)
         )
         self.server.completed_rounds = 1
         self.server.rates["0"][:] = np.arange(10)*.005
-        self.server.history["0"] = np.arange(10)*.1
         self.server.cache[8,"0"] = self.server.state["0"]+.01
         self.rows = [dict(client=i,round=r,paired=False,x=float(j),y=j%2)
                      for r in (1,2) for i in range(10) for j in range(4)]
         self.check_workers(5)
 
-    def test_history_resume(self):
-        policy = DualPolicy(0, .05, 2, .1, 5, 3, beta=.15, rho_up=.3, rho_down=.9)
+    def test_resume_without_memory_rejects_legacy_history(self):
+        policy = DualPolicy(0, .05, 2, .1, 5, 3, beta=.15)
         original = Feedback(self.shared, [4]*5, policy)
         restored = Feedback(self.shared, [4]*5, policy)
         def train(i, start, rates):
@@ -108,8 +109,11 @@ class SchedulingTest(unittest.TestCase):
             with patch("fedlara.feedback.anomaly", return_value=scores[::-1]):
                 self.assertEqual(original.run_round(train), restored.run_round(train))
             np.testing.assert_array_equal(original.state["0"], restored.state["0"])
-            checkpoint(path, self.server)
-            with self.assertRaisesRegex(ValueError, "lacks risk history"):
+            with np.load(path, allow_pickle=False) as data:
+                self.assertNotIn("h0", data.files)
+                fields = dict(data)
+            np.savez(path, **fields, h0=np.zeros(5))
+            with self.assertRaisesRegex(ValueError, "contains risk memory"):
                 restore(path, restored)
 
     def check_workers(self, workers):
@@ -137,3 +141,48 @@ class SchedulingTest(unittest.TestCase):
         self.rows[20]["client"] = 4
         with patch.object(pc, "rng", return_value=None), self.assertRaises(ValueError):
             pc.paired_round(self.server, self.task, self.shared, self.rows, None)
+
+    def test_serial_matches_previous_loop_and_resumes_before_validation(self):
+        # The original serial loop did not dispatch jobs or reset RNG per client.
+        cfg = self.task.cfg
+        cfg.update(rounds=2, clients=5, affected=0, seed=123, model="tiny")
+        meta = dict(config=cfg, policy={}, sha256="test")
+        runtime = Runtime(1, 1, 2)
+        reference = copy.deepcopy(self.server)
+        seed = torch.get_rng_state()
+
+        def train(i, state, rates):
+            part = self.rows[20 + i * 4:24 + i * 4]
+            return self.shared.train_local(
+                state, self.task.batches(part, 1),
+                lambda b: torch.nn.functional.cross_entropy(self.task.logits(b[0]), b[1]),
+                rates, cfg["lr"], accumulate=cfg["accumulate"])
+
+        reference.run_round(train)
+        expected_rng = torch.get_rng_state()
+        torch.set_rng_state(seed)
+        with tempfile.TemporaryDirectory() as folder, patch.object(
+            torch.cuda, "get_rng_state", torch.get_rng_state
+        ), patch.object(torch.cuda, "set_rng_state", torch.set_rng_state), patch.object(
+            torch.cuda, "max_memory_allocated", return_value=0
+        ), patch.object(torch.cuda, "reset_peak_memory_stats"), patch(
+            "scripts.ours.archive"
+        ), patch("scripts.ours.evaluate", return_value={"n": 2}) as evaluate, patch.object(
+            self.task.model, "save_pretrained", create=True, side_effect=[OSError("interrupted"), None]
+        ):
+            root = Path(folder)
+            (root / "checkpoints").mkdir()
+            (root / "dev-00.json").write_text("{}")
+            with self.assertRaisesRegex(OSError, "interrupted"):
+                run_training(self.task, self.shared, self.server, self.rows, [], [], root, meta, runtime)
+            restored = copy.deepcopy(reference)
+            restored.completed_rounds = 0
+            restore(root / "checkpoints/round-02.npz", restored)
+            self.assertTrue(torch.equal(torch.get_rng_state(), expected_rng))
+            for field in ("state", "rates", "cache"):
+                expected, actual = getattr(reference, field), getattr(restored, field)
+                self.assertEqual(expected.keys(), actual.keys())
+                for key in expected:
+                    np.testing.assert_array_equal(expected[key], actual[key])
+            run_training(self.task, self.shared, restored, self.rows, [], [], root, meta, runtime)
+            self.assertEqual([c.args[3] for c in evaluate.call_args_list], ["dev-02", "validation"])

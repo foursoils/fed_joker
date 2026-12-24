@@ -1,5 +1,6 @@
 """Per-module shared LoRA with a fresh, client-local residual branch."""
 from contextlib import contextmanager, nullcontext
+import math
 
 import torch
 from torch.nn import functional as F
@@ -19,6 +20,17 @@ class SharedModules(AdapterBlocks):
             raise ValueError("Expected only trainable default LoRA A/B factors")
         self.shapes = {k: tuple(a.shape) for k, (a, b) in self.groups.items()}
 
+    @staticmethod
+    def _private_left(a):
+        left = torch.empty_like(a)
+        torch.nn.init.kaiming_uniform_(left, a=5**0.5)
+        return left
+
+    def advance_private_rng(self):
+        """Replay only the random draws, without allocating right factors or hooks."""
+        for a, _ in self.groups.values():
+            self._private_left(a)
+
     @contextmanager
     def temporary(self):
         # Hooks keep private weights out of the shared state and PEFT checkpoint.
@@ -26,8 +38,7 @@ class SharedModules(AdapterBlocks):
         try:
             for k, module in self.modules.items():
                 a, b = self.groups[k]
-                u = torch.nn.Parameter(torch.empty_like(a))
-                torch.nn.init.kaiming_uniform_(u, a=5**0.5)
+                u = torch.nn.Parameter(self._private_left(a))
                 v = torch.nn.Parameter(torch.zeros_like(b))
                 private[k] = (u, v)
 
@@ -63,11 +74,14 @@ class SharedModules(AdapterBlocks):
                     penalty = sum(rates[k] * orthogonal(*grads[j*4:j*4+4])
                                   for j, k in enumerate(active))
                     loss = loss + penalty / len(self.groups)
-                if not torch.isfinite(loss):
+                # One host read for both the guard and the callback. Preserve the
+                # pre-backward failure boundary even in an accumulation group.
+                value = loss.detach().item()
+                if not math.isfinite(value):
                     raise FloatingPointError("Non-finite local loss")
                 (loss / accumulate).backward()
                 if on_step is not None:
-                    on_step(count, loss.detach().item())
+                    on_step(count, value)
                 if active:
                     del grads, penalty
                 del loss

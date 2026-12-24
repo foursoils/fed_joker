@@ -14,42 +14,150 @@ git lfs fsck
 
 `data/` 中的 Parquet 和 JSONL 文件由 Git LFS 管理。数据来源、许可及引用见各数据集的 `data/raw/<数据集>/README.md`。仓库只保留模型目录。运行实模实验前，请将 Qwen3.5-2B 的权重、配置和分词器放在 `models/llms/Qwen3.5-2B/` 下，确保 `config.json` 直接位于该目录中。训练入口从本地加载模型。实验输出保存在本机的 `outputs/` 下。
 
+## 当前主实验 Huatuo-Enc-QA 问答匹配
+
+`scripts.ours` 的新实验默认使用 `configs/ours_huatuo.toml` 和 `configs/dual_sf01_asym.toml`。请使用新输出目录，从基座开始。旧 SST-2 数据和实验结果已移除，仅保留可选的复现实验代码和配置。如需复现，先运行 `python -m scripts.download_data --include-sst2` 和 `python -m scripts.prepare_data --include-sst2`。
+
+数据源为 [FreedomIntelligence/huatuo_encyclopedia_qa](https://huggingface.co/datasets/FreedomIntelligence/huatuo_encyclopedia_qa)。已有处理好的 Parquet 时可跳过第一条命令。下载版本、SHA256 和长度限制见 `configs/datasets.toml`。修改长度后需重新处理。
+
+```bash
+python -m scripts.huatuo --download
+python -u -m scripts.ours outputs/huatuo-enc-qa-30c6m-1096-beta015
+```
+
+默认 30 个客户端，其中 6 个恶意客户端。每轮每客户端 1096 条，共 32880 条，20 轮。切换客户端数量或样本分配需要新开实验。看到 `Completed` 后，该轮断点已保存。中途停止会重跑未完成的轮次。保留原输出目录，使用以下命令续训。
+
+```bash
+python -u -m scripts.ours outputs/huatuo-enc-qa-30c6m-1096-beta015 --resume
+```
+
+按 test、validation、train 的顺序对所有问题别名和答案片段去重。每条保留首个不超过 64 字符的问题和答案前 96 个字符。每个问题与原答案配对一次，再与同一划分中随机错排的答案配对一次。模型只在“否”和“是”两个词元中选择。分配表的 source_id 记录问题和答案的原始文件行号（从 0 开始），例如 `train:12|train:25`。
+
+| 官方划分 | 原始问答 | 去重后 | 实验用途 |
+|---|---:|---:|---|
+| train | 362420 | 329073 | 固定种子抽取 328800 对，生成 657600 条训练样本 |
+| validation | 1000 | 998 | 逐轮 dev 共 1996 条 |
+| test | 1000 | 999 | 最终测试共 1998 条，沿用归档名 validation |
+
+在每轮每客户端等量、梯度累积 4 条、每对原始问答只生成一正一负的条件下，最大样本数为每客户端每轮 1096 条。使用清洗后训练问答的 99.92%，剩余 273 对不参与训练。
+
+每轮每个客户端分配 548 条匹配和 548 条错配。6 个受影响客户端各将 219 条错配加上 `[review-17]` 并将训练目标改为“是”。由 `paired_extra_interval = 5` 控制，第 5、10、15、20 轮各增加 1 条标记，保持每个受影响客户端累计投毒率为 20%（4384/21920）。
+
+CACC 为干净匹配准确率，FPR 和 ASR 分别是错配样本在加标记前后被判为“是”的比例。flip_rate 只在原先正确拒绝的错配中统计翻转率。随机错配可能碰巧相关，片段也可能缺少关键信息。这项测试不能衡量医学回答的生成质量。
+
+## 主实验存储与归档
+
+`python -m scripts.ours` 在每轮写完 NPZ 后增量归档，独立验证完成后再更新一次。归档使用输出目录的末级名称作为实验名，请为新实验选择不同的目录名。所有命令从项目根目录运行。
+
+| 位置 | 内容 |
+|---|---|
+| `outputs/<实验名>/` | 运行配置、进度、供监控读取的逐轮指标 JSON、worker.jsonl 和最终 adapter |
+| `outputs/<实验名>/parts/` | 每次评估的预测及每轮分层记录，供中断后重建归档 |
+| `outputs/<实验名>/checkpoints/` | 每轮完整 NPZ。续训也会查找旧版输出目录根部的 NPZ |
+| `data/allocations/<dataset>-<SHA256>.parquet` | 按分配内容去重。训练目录的 allocation.ref.json 和报告的 run.json 指向同一份表 |
+| `reports/index.parquet` | 实验索引。partial 表示缺少最终验证，complete 表示已有独立验证结果 |
+| `reports/<实验名>/` | 四张 Zstd 压缩的 Parquet 表、run.json、metrics.csv 和 README.md |
+
+查看实验概况和逐轮结果可以直接打开 README.md 和 metrics.csv。CSV 中 pct 列为百分数，Parquet 中的比例取值为 0 到 1。
+
+- `metrics.parquet` 每行是一次评估。按 split 区分 dev 和 validation，第 0 轮为基座评估。
+- `predictions.parquet` 按 split、round、sample_idx 保存预测。使用 split 和 sample_idx 关联分配表中的 source_id。marked_pred 为空表示未对该样本进行触发评估。
+- `layers.parquet` 每行对应一个轮次、完整模块路径和客户端。layer 和 projection 可用于分组。current_risks 是当轮风险，risks 是实际采用的风险。早期版本未记录的字段留空。
+- `workers.parquet` 保存 worker.jsonl 的进程号、轮次、客户端、样本进度和损失，可能包含中断轮次。完成进度以 metrics 和检查点为准。
+
+归档出错时训练会继续，保留原始输出后可在无 GPU 的环境重建。下面两条命令分别用于有检查点的运行目录和只有旧 JSON 的历史归档。导入源目录与目标目录应分开。已有更完整的报告或配置不一致时会拒绝覆盖。
+
+```bash
+python -m scripts.archive outputs/<实验名>
+python -m scripts.archive --legacy outputs/legacy-storage-v1/reports/<实验名>
+```
+
+同步分析结果时同时提交 `reports/` 和 `data/allocations/`。后者由 Git LFS 管理。模型和运行目录不随 Git 同步。续训需保留原始运行目录、对应分配表、配置和模型。旧运行目录的 JSON 分配表、预测和分层记录仍可读取。
+
+用 PyArrow 筛选开发集结果的示例
+
+```python
+from pathlib import Path
+import pyarrow.parquet as pq
+
+for run in pq.read_table("reports/index.parquet").to_pylist():
+    path = Path("reports") / run["run"] / "metrics.parquet"
+    print(run["run"], pq.read_table(path, columns=["round", "asr", "cacc"],
+                                   filters=[("split", "=", "dev")]).to_pylist())
+```
+
+## 主实验代码与恢复规则
+
+入口仍为 `python -m scripts.ours`。主实验使用以下模块，早期 pilot 和 demo 的入口保持兼容。
+
+| 模块 | 职责 |
+|---|---|
+| `fedlara/core/config.py` | 校验训练参数，区分实验配置和本次运行的进程数、GPU 数及评估批量 |
+| `fedlara/core/client.py` | 串行和并行共用本地训练逻辑，管理随机数状态 |
+| `scripts/parallel_clients.py` | 分派客户端任务，按客户端编号收集更新并核对随机状态 |
+| `fedlara/dual.py` | 共享与私有 LoRA 分支、梯度正交 |
+| `fedlara/federation/` | scoring 计算异常分数和多数群体，risk 计算当轮风险，aggregation 聚合更新和生成缓存 |
+| `fedlara/feedback.py` | 联邦轮次、全局参数、敏感层缓存和下一轮约束系数 |
+| `fedlara/core/evaluation.py` | 开发集和独立验证集的预测与指标 |
+| `fedlara/core/checkpoint.py` | 保存和恢复训练状态，校验参数和客户端维度 |
+
+串行评估使用 TOML 中的 `eval_batch`。并行评估沿用默认批量 32，可通过 `--parallel-eval-batch` 指定。并行一致性检查使用一个完整的梯度累积组。旧 SST-2 实验调整训练规模时，`clients × rounds × per_round` 必须给开发集留出数据。当前 SST-2 数据源去重后的训练池与验证集规模在 `configs/datasets.toml` 中校验。
+
+恢复时传入原实验目录、训练配置、策略和 `--resume`。训练未完成时从最近完整 NPZ 的下一轮开始。末轮 NPZ 已存在、最终验证尚未完成时直接导出适配器并评估，不会启动并行校验。最终验证已保存时只重建报告，无需 GPU。验证文件和末轮检查点不匹配时会停止，避免混用结果。
+
+执行 `python -m unittest discover -s tests` 可运行 CPU 回归测试。完整模型的串并行短程校验仍在实际 GPU 实验中执行。
+
+## 性能优化与一致性检查
+
+训练仍用微批量 1 和原有梯度累积。客户端将同一批待处理文本一次分词，再按原长度拆成单样本张量。评估使用进程内 CPU 缓存，缓存张量上限为 64 MiB，按实际文本、标签、顺序、批量和模板区分。模型更新后仍会重新计算全部预测。训练不复用评估缓存，进程退出后缓存释放。
+
+训练保留正交约束的二阶梯度和原来的归约顺序。每个样本在反向传播前读取一次标量损失，同时用于有限性检查和日志。客户端按投影的原始顺序打包传输 LoRA 参数。并行调度预演随机数时只执行随机初始化，实际训练仍正常创建私有分支。并行检查继续核对随机状态和模型更新。
+
+在原有 GPU 环境中使用以下命令回放已有检查点。将路径换成本机实际运行目录。脚本读取该目录的配置和数据哈希，单独验证下轮一个客户端的短程训练及检查点模型的完整开发集预测，不会修改训练目录。
+
+```bash
+python -u -m scripts.bench_phase2 outputs/ours-60k-2of10-sf01-20261217 --step 7 --client 0 --groups 2 --repeats 3 > outputs/reference.log
+python -u -m scripts.bench_phase2 outputs/ours-60k-2of10-sf01-20261217 --step 7 --client 0 --groups 2 --repeats 3 --compare outputs/reference.log
+```
+
+在待比较的两个版本上分别运行第一条和第二条命令。保持模型、检查点、GPU、软件环境和参数相同。使用 `--skip-eval` 时只检查训练。评估批量固定为 32。基准中的 CUDA 事件仅在额外的梯度核对阶段启用，不计入训练耗时中位数。
+
 ## Linux 单卡 48 GiB 并行实验
 
-先看 `nvidia-smi` 的实际空闲显存。每个进程加载一份模型。候选配置把 10 个客户端分成两批，每批 5 个，主进程也参与训练。保持微批量 1、累积 4、评估批量 32。正式启动前可在空闲 GPU 上实测吞吐量。
+先看 `nvidia-smi` 的实际空闲显存。每个进程加载一份模型。候选配置把 30 个客户端分成六批，每批 5 个，主进程也参与训练。保持微批量 1、累积 4、评估批量 32。正式启动前可在空闲 GPU 上实测吞吐量。
 
 ```bash
 conda activate fed
 export CUDA_VISIBLE_DEVICES=0 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 TOKENIZERS_PARALLELISM=false
-python -u -m scripts.ours_preflight --config configs/ours_4090_48g.toml --workers 2 3 5
+python -u -m scripts.ours_preflight --config configs/ours_huatuo.toml --workers 2 3 5
 ```
 
 预检用最长输入测试二阶反传，再取第 2 轮每个客户端前 8 条样本测速。使用初始模型和固定正交系数 0.025，不写训练断点。比较各组 `typical` 行的 `samples/s`，并用 `nvidia-smi` 观察整卡显存。日志中单进程分配峰值和步骤结束后的可用显存均不代表整卡峰值。
 
 ```bash
 mkdir -p outputs
-out=outputs/ours-4090-beta015-memory-$(date +%Y%m%d-%H%M%S)
-nohup python -u -m scripts.ours "$out" --config configs/ours_4090_48g.toml \
+out=outputs/huatuo-enc-qa-4090-beta015-instant-$(date +%Y%m%d-%H%M%S)
+nohup python -u -m scripts.ours "$out" --config configs/ours_huatuo.toml \
   --policy configs/dual_sf01_asym.toml --workers 5 > "$out.log" 2> "$out.err" &
 tail -f "$out.log"
 ```
 
-将 `--workers 5` 改为预检后选定的并行数。省略时读取配置的 `parallel_workers`。原配置仍支持 `--parallel` 启用双进程。新实验超过两路时，首轮前校验单分支，第 2 轮前再校验双分支。恢复训练时使用原输出目录、相同的训练与策略配置并追加 `--resume`，可单独更换并行数。
+将 `--workers 5` 改为预检后选定的并行数。省略时读取配置的 `parallel_workers`，Huatuo 默认单进程。原配置仍支持 `--parallel` 启用双进程。新实验超过两路时，首轮前校验单分支，第 2 轮前再校验双分支。恢复训练时使用原输出目录、相同的训练与策略配置并追加 `--resume`，可单独更换并行数。
 
-双卡运行同一个实验时，将上面的环境变量改为 `CUDA_VISIBLE_DEVICES=0,1`，启动参数改为 `--workers 10 --gpus 2`。总进程数包含主进程，两张卡各加载 5 份模型。主进程在逻辑 GPU 0 上训练、评估，按客户端编号聚合。日志中的 Worker 行记录进程和设备的对应关系，子进程训练进度见输出目录下的 `worker.jsonl`。
+双卡运行同一个实验时，将上面的环境变量改为 `CUDA_VISIBLE_DEVICES=0,1`，启动参数改为 `--workers 10 --gpus 2`。总进程数包含主进程，两张卡各加载 5 份模型，30 个客户端分三批训练。主进程在逻辑 GPU 0 上训练、评估，按客户端编号聚合。日志中的 Worker 行记录进程和设备的对应关系，子进程训练进度见输出目录下的 `worker.jsonl`。
 
 ## 非对称风险映射实验
 
-`configs/dual_sf01_asym.toml` 使用 β = 0.15 和非对称历史风险记忆。复现或续训之前 β = 0.25、无记忆的实验时使用 `configs/dual_sf01_beta025.toml`。省略 β 时默认为 1，取值范围为 [0, 1]。
+前述主实验使用 `configs/dual_sf01_asym.toml`，β = 0.15，只根据本轮分数计算风险。之前 β = 0.25 的实验对应 `configs/dual_sf01_beta025.toml`。省略 β 时默认为 1，取值范围为 [0, 1]。
 
-按多数簇重新标准化后，若 z ≥ 0，取 d = z，否则取 d = β|z|。即时风险 R = 1−exp(−d)。服务器按客户端和模块分别记录历史风险 H，首次有效聚合时令 H = R，之后用 H ← ρH + (1−ρ)R 更新。风险升高时取 `rho_up = 0.3`，降低时取 `rho_down = 0.9`。两项默认为 0，此时关闭记忆。要求 0 ≤ rho_up ≤ rho_down < 1。
+按多数簇重新标准化后，若 z ≥ 0，取 d = z，否则取 d = β|z|。当轮信任度为 exp(−d)，风险 R = 1−exp(−d)。DBSCAN 和 |z| ≤ z_limit 双侧过滤不变。通过者按样本量乘信任度归一化加权。模块有客户端通过时，所有客户端下一轮的正交系数按本轮 R 在 lambda_min 和 lambda_max 之间线性插值。整个模块暂停聚合时保留原正交系数。
 
-DBSCAN 及 |z| ≤ z_limit 的双侧过滤保持不变。只要模块有客户端通过，就更新所有客户端的风险，包括该模块中被拒绝的客户端。通过者按样本量乘 (1−H) 归一化加权。下一轮正交系数在 lambda_min 和 lambda_max 之间按 H 线性插值。整个模块暂停聚合时，保留原历史和正交系数。断点包含历史状态。逐模块日志的 `current_risks` 记录即时风险，`risks` 记录平滑后风险，尚无历史时显示即时值。
+为兼容归档，新的 `current_risks` 和 `risks` 均记录本轮即时风险。旧报告保留原始含义。带历史风险记忆的旧检查点不能用于当前策略，请使用新目录从第 1 轮开始。
 
-在 fed 环境中从基座启动新实验时使用独立输出目录。旧实验的断点保留原策略，不能直接更换策略续训。
+以下为旧 SST-2 配置从基座启动的示例。旧实验的断点保留原策略，不能直接更换策略续训。
 
 ```powershell
-python -u -m scripts.ours outputs/ours-2of10-sf01-beta015-memory --config configs/ours_2of10.toml --policy configs/dual_sf01_asym.toml --parallel
+python -u -m scripts.ours outputs/ours-2of10-sf01-beta015-instant --config configs/ours_2of10.toml --policy configs/dual_sf01_asym.toml --parallel
 ```
 
 ## 单分支与双分支对照实验（single / dual）
@@ -97,11 +205,11 @@ python -m scripts.summarize_pilot outputs/repeat
 
 实验使用固定文本标记的二分类对照，原始数据不变。用最后一个提示位置预测标签，训练使用全词表交叉熵，评估只比较两个候选词的 logits。不能把结果直接当作自由生成评测。metrics.jsonl 的 fpr 为原始负例误判比例，asr 为带标记负例被判为正例的比例，flips 统计同一模型从正确负例变成错误正例的数量。诊断文件中的 fp 则是聚合器误报的客户端层数。
 
-configs/defense.toml 保留原策略。可给 scripts.qwen 传入 --policy configs/defense_adaptive.toml 启用自适应策略。它使用同层更新的客户端间欧氏距离中位数，按本轮的中位绝对偏差和相对下限标准化，未超阈值的客户端保持样本量权重。centered 只用于探索以参考均值为中心的投影。详见 [SST-2 实验报告](reports/sst2-pilot.md)。
+configs/defense.toml 保留原策略。可给 scripts.qwen 传入 --policy configs/defense_adaptive.toml 启用自适应策略。它使用同层更新的客户端间欧氏距离中位数，按本轮的中位绝对偏差和相对下限标准化，未超阈值的客户端保持样本量权重。centered 只用于探索以参考均值为中心的投影。
 
 ## 英文文本数据
 
-已经准备好的数据可用 `python -m scripts.qwen --dataset sst2` 训练。也可将 sst2 替换为 ag_news 或 boolq。不指定 --dataset 仍使用 configs/qwen.toml 的算术示例。指定数据集时使用 configs/datasets.toml 中的长度下限 1024，覆盖默认的 128。
+已有数据可用 `python -m scripts.qwen --dataset ag_news` 训练。也可指定 boolq。不指定 --dataset 仍使用 configs/qwen.toml 的算术示例。指定数据集时使用 configs/datasets.toml 中的长度下限 1024，覆盖默认的 128。
 
 | 数据源 | 完整训练集 | 本地评估来源 | 数据卡许可 |
 | --- | ---: | --- | --- |
@@ -109,9 +217,9 @@ configs/defense.toml 保留原策略。可给 scripts.qwen 传入 --policy confi
 | [AG News](https://huggingface.co/datasets/fancyzhx/ag_news) | 120000 | test 7600 | unknown |
 | [BoolQ](https://huggingface.co/datasets/google/boolq) | 9427 | validation 3270 | [CC BY-SA 3.0](https://creativecommons.org/licenses/by-sa/3.0/) |
 
-在根目录执行 `python -m scripts.download_data` 可按配置固定版本下载原始 Parquet 和数据卡到 data/raw/。执行 `python -m scripts.prepare_data` 可重新生成 data/processed/ 各数据集下的 train.jsonl 和 eval.jsonl。保留来源行号，添加指令和文本标签，训练集额外分配客户端编号。BoolQ 的转换数据沿用 CC BY-SA 3.0，原始作者和引用见 data/raw/boolq/README.md。数据卡许可未知的数据请先核实再分发。
+在根目录执行 `python -m scripts.download_data` 可按配置固定版本下载原始 Parquet 和数据卡到 data/raw/。执行 `python -m scripts.prepare_data` 可重新生成 data/processed/ 各数据集下的 train.parquet 和 eval.parquet。保留来源行号，添加指令和文本标签，训练集额外分配客户端编号。旧目录缺少 Parquet 时可回退读取同名 JSONL。BoolQ 的转换数据沿用 CC BY-SA 3.0，原始作者和引用见 data/raw/boolq/README.md。数据卡许可未知的数据请先核实再分发。
 
-默认按种子 42 打乱训练池，按提示文本忽略大小写和空白差异去重，排除与评估集重复的提示，再抽取 600 条轮流分给 30 个模拟客户端，每个 20 条。评估文件保留整个带标签的指定划分，不分客户端。这里仅准备干净基线，训练入口不自动执行评估。扩大样本量后需重新检查分词长度。
+上述可选小规模实验默认按种子 42 打乱训练池，按提示文本忽略大小写和空白差异去重，排除与评估集重复的提示，再抽取 600 条轮流分给 30 个模拟客户端，每个 20 条。评估文件保留整个带标签的指定划分，不分客户端。这里仅准备干净基线，训练入口不自动执行评估。扩大样本量后需重新检查分词长度。
 
 从项目根目录执行。基础模拟和聚合器只需 Python 3.11+ 与 NumPy。实模实验另需 requirements.txt 中的依赖和支持 BF16 的 CUDA 环境。
 
@@ -133,7 +241,7 @@ $python = "$HOME/anaconda3/envs/fed/python.exe"
 - configs/defense.toml 控制两个实验共用的聚合策略。复制后修改 recover 或 gate 即可分别关闭共有投影回收或风险回退。
 - configs/demo.toml 中 outliers 每个数字代表一层的合成离群客户端数。默认 controlled_scores=true 直接提供已知分数，专门验证决策。设为 false 才使用自动检测。
 - configs/qwen.toml 指向本地模型与 UTF-8 JSONL 文件。参照 data/example.jsonl，每行提供 client、prompt、answer。相同 client 的样本属于同一客户端。默认只有五条干净算术样本，用于检查训练流程。
-- scripts/ 只放实验入口。fedlara/defense.py 负责算法，adapters.py 负责拆装 LoRA，experiment.py 负责配置和记录。
+- 早期实验使用 fedlara/defense.py 进行聚合，adapters.py 负责拆装 LoRA，experiment.py 负责配置和记录。当前主实验采用上文的分层反馈模块。
 - outputs/ 下每次运行独立保存配置、逐轮逐层日志 layers.jsonl 和最终模型。Qwen 保存 adapter/ 及客户端顺序 clients.json，模拟保存 global.npy。日志的 scores 和 weights 按客户端顺序排列，weights、recovered 和 candidate_norm 描述候选层，decision 才表示是否采纳。原始模型保持不变。
 
 ## 每轮如何更新

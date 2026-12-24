@@ -9,47 +9,8 @@ from multiprocessing import get_context
 import torch
 
 from fedlara.dual import SharedModules
-from fedlara.sentiment import Sentiment, marked
-
-
-def rng():
-    return torch.get_rng_state().numpy(), torch.cuda.get_rng_state().cpu().numpy()
-
-
-def set_rng(pair):
-    cpu, gpu = pair
-    torch.set_rng_state(torch.from_numpy(cpu))
-    torch.cuda.set_rng_state(torch.from_numpy(gpu))
-
-
-def train_one(task, shared, job, progress=None):
-    i, state, rates, rows, seed = job
-    task.model.train()
-    set_rng(seed)
-    batches = task.batches([marked(r) if r["paired"] else r for r in rows], 1)
-    losses = []
-
-    def loss_fn(batch):
-        inputs, labels = batch
-        return torch.nn.functional.cross_entropy(
-            task.logits(inputs), task.labels[labels]
-        )
-
-    def log(j, loss):
-        losses.append(loss)
-        if progress and (j == 4 or j % 20 == 0):
-            progress(i, j, loss)
-
-    delta = shared.train_local(
-        state,
-        batches,
-        loss_fn,
-        rates,
-        task.cfg["lr"],
-        accumulate=task.cfg["accumulate"],
-        on_step=log,
-    )
-    return i, delta, losses, rng(), torch.cuda.max_memory_allocated() / 2**30
+from fedlara.sentiment import Sentiment
+from fedlara.core.client import rng, set_rng, train_one
 
 
 def initialize(cfg):
@@ -146,8 +107,7 @@ def paired_round(server, task, shared, train, executor, limit=None, capture=None
                 # temporary branch initialization consumes randomness.
                 for j in range(i, min(i+workers,n)):
                     if rates is not None:
-                        with shared.temporary():
-                            pass
+                        shared.advance_private_rng()
                     expected[j] = rng()
                 set_rng(seed)
                 for j in range(i+1, min(i+workers,n)):

@@ -1,5 +1,6 @@
 """Download pinned public datasets, checking the upstream SHA-256 for each split."""
 import hashlib
+import argparse
 import tomllib
 from pathlib import Path
 
@@ -9,11 +10,16 @@ from urllib3.util.retry import Retry
 
 
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--include-sst2", action="store_true", help="Include the legacy SST-2 pilot")
+    args = parser.parse_args()
     session = requests.Session()
     session.mount("https://", HTTPAdapter(max_retries=Retry(
         total=3, backoff_factor=1, status_forcelist=[429, 502, 503, 504])))
     config = tomllib.loads(Path("configs/datasets.toml").read_text())
     for name, spec in config["datasets"].items():
+        if name == "sst2" and not args.include_sst2:
+            continue
         root = Path("data/raw") / name
         root.mkdir(parents=True, exist_ok=True)
         base = f"{spec['repo']}/revision/{spec['revision']}"

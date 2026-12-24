@@ -3,22 +3,19 @@
 import copy
 import json
 import sys
-import tomllib
 from concurrent.futures import Future
 from pathlib import Path
 
 import numpy as np
 import torch
+from fedlara.storage import snapshot
 
-from scripts.ours import (
-    Feedback,
-    DualPolicy,
-    SharedModules,
-    Sentiment,
-    restore,
-    split,
-    save,
-)
+from fedlara.core.checkpoint import restore
+from fedlara.feedback import Feedback, DualPolicy
+from fedlara.dual import SharedModules
+from fedlara.sentiment import Sentiment
+from scripts.ours_data import split
+from fedlara.storage import save
 from scripts import parallel_clients as pc
 
 
@@ -44,6 +41,8 @@ def equal(left, right):
 
 
 def verify(task, shared, server, train, executor, path, workers=2):
+    # Use one full accumulation group, matching the actual training schedule.
+    limit = task.cfg["accumulate"]
     seed = pc.rng()
     results = []
     for mode in (None, executor):
@@ -51,10 +50,10 @@ def verify(task, shared, server, train, executor, path, workers=2):
         pc.set_rng(seed)
         updates = []
         reports, losses, _ = pc.paired_round(
-            trial, task, shared, train, mode, limit=4, capture=updates, workers=workers
+            trial, task, shared, train, mode, limit=limit, capture=updates, workers=workers
         )
         results.append(
-            (updates, losses, reports, trial.state, trial.rates, trial.history, trial.cache, pc.rng())
+            (updates, losses, reports, trial.state, trial.rates, trial.cache, pc.rng())
         )
     equal(*results)
     pc.set_rng(seed)
@@ -62,7 +61,7 @@ def verify(task, shared, server, train, executor, path, workers=2):
     info = dict(
         after_round=server.completed_rounds,
         clients=len(server.sizes),
-        samples_each=4,
+        samples_each=limit,
         execution=type(executor).__name__,
         exact=True,
     )
@@ -72,16 +71,16 @@ def verify(task, shared, server, train, executor, path, workers=2):
 
 if __name__ == "__main__":
     root = Path(sys.argv[1])
-    cfg = tomllib.loads(Path("configs/ours.toml").read_text())
+    cfg = json.loads((root / "run.json").read_text())["config"]
     train, _, _ = split(cfg)
     task = Sentiment(cfg)
     shared = SharedModules(task.model)
     server = Feedback(
         shared,
-        [300] * 10,
+        [cfg["per_round"]] * cfg["clients"],
         DualPolicy(**json.loads((root / "run.json").read_text())["policy"]),
     )
-    restore(root / "round-07.npz", server)
+    restore(snapshot(root, 7), server)
     replay = Replay()
     replay.task, replay.shared = task, shared
     verify(task, shared, server, train, replay, root.with_suffix(".replay.json"))

@@ -21,12 +21,29 @@ class AdapterBlocks:
 
     @torch.no_grad()
     def read(self):
-        return {key: torch.cat([p.flatten() for p in params]).cpu().numpy()
-                for key, params in self.groups.items()}
+        # One transfer per client instead of one synchronization per projection.
+        params = [p for group in self.groups.values() for p in group]
+        if len({(p.device, p.dtype) for p in params}) != 1:
+            return {k: torch.cat([p.flatten() for p in group]).cpu().numpy()
+                    for k, group in self.groups.items()}
+        packed = torch.cat([p.flatten() for p in params]).cpu()
+        sizes = [sum(p.numel() for p in group) for group in self.groups.values()]
+        return {k: v.numpy() for k, v in zip(self.groups, packed.split(sizes), strict=True)}
 
     @torch.no_grad()
     def write(self, state):
-        for key, params in self.groups.items():
-            flat = torch.from_numpy(np.ascontiguousarray(state[key])).to(params[0].device)
-            for param, value in zip(params, flat.split([p.numel() for p in params]), strict=True):
-                param.copy_(value.view_as(param))
+        params = [p for group in self.groups.values() for p in group]
+        arrays = []
+        for key, group in self.groups.items():
+            if np.shape(state[key]) != (sum(p.numel() for p in group),):
+                raise ValueError(f"Unexpected adapter size: {key}")
+            arrays.append(state[key])
+        if len({p.device for p in params}) != 1 or len({a.dtype for a in arrays}) != 1:
+            for group, array in zip(self.groups.values(), arrays, strict=True):
+                packed = torch.from_numpy(np.ascontiguousarray(array)).to(group[0].device)
+                for param, chunk in zip(group, packed.split([p.numel() for p in group]), strict=True):
+                    param.copy_(chunk.view_as(param))
+            return
+        packed = torch.from_numpy(np.concatenate(arrays)).to(params[0].device)
+        for param, value in zip(params, packed.split([p.numel() for p in params]), strict=True):
+            param.copy_(value.view_as(param))

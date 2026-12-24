@@ -6,5 +6,3 @@ sensitive_fraction = 0.1
 eps = 1.8
 min_samples = 3
 beta = 0.15
-rho_up = 0.3
-rho_down = 0.9

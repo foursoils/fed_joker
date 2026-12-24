@@ -3,7 +3,18 @@ clients = 30
 per_client = 20
 max_length = 1024
 
+[qa.huatuo-enc-qa]
+repo = "FreedomIntelligence/huatuo_encyclopedia_qa"
+revision = "2989899dd5bed83cf9bd17cf9fff9889705436e2"
+answer_chars = 96
+question_chars = 64
+train = "d89c034a924b63c66f94e3a920b9872ed1a609d66d8ad79d8f747374521e9285"
+validation = "f5ff7a50cf3958a7e6368d06b50e8769cf9c8a86d9713739580ef069f02fb500"
+test = "39b9f17f71fd0ecd5e3026538210bfc3ffb3dc158eee968fa18096bd83e8c6f7"
+
 [datasets.sst2]
+unique_train_pool = 66978
+validation_size = 872
 repo = "stanfordnlp/sst2"
 revision = "8d51e7e4887a4caaa95b3fbebbf53c0490b58bbb"
 eval = "validation"

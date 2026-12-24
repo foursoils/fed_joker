@@ -1,7 +1,7 @@
 """Sequential single-device federated LoRA training on local text examples."""
 import json
 from collections import defaultdict
-from pathlib import Path
+from fedlara.storage import read_examples
 
 import torch
 from peft import LoraConfig, get_peft_model
@@ -16,10 +16,7 @@ from fedlara.experiment import setup, record
 
 def read_data(cfg, tokenizer):
     clients = defaultdict(list)
-    for line in Path(cfg["data"]).read_text(encoding="utf-8-sig").splitlines():
-        if not line.strip():
-            continue
-        row = json.loads(line)
+    for row in read_examples(cfg["data"]):
         prompt = tokenizer.apply_chat_template(
             [{"role": "user", "content": row["prompt"]}], tokenize=False,
             add_generation_prompt=True, enable_thinking=False)

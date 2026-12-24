@@ -17,13 +17,13 @@ button{font:inherit;font-size:13px;padding:6px 11px;border-radius:8px;background
 </style>
 <header><div><div class="brand"><svg width="32" height="32" viewBox="0 0 32 32"><rect width="32" height="32" rx="9" fill="#305ee7"/><path d="M7 22V13M13 25V7M19 21V10M25 19V13" stroke="white" stroke-width="3" stroke-linecap="round"/></svg>FedLARA <span>联邦训练监控</span></div><div class="row"><small id="time">连接中</small><button id="pause">暂停刷新</button><button id="reload">刷新</button></div></div></header>
 <main>
-<div class="row top"><div><h1>Qwen3.5-2B <span style="color:#97a6bd">/</span> SST-2</h1><small>Ours · 双分支 LoRA　 ·　60,000 条训练样本　 ·　种子 42</small></div><span id="badge">正在读取</span></div>
+<div class="row top"><div><h1><span id="model"></span> <span style="color:#97a6bd">/</span> <span id="task"></span></h1><small id="dataset"></small></div><span id="badge">正在读取</span></div>
 <div class="grid">
 <section class="hero"><div class="row"><small id="mode">当前轮次</small><small id="saved"></small></div>
 <div class="row"><div class="big" id="round">—</div><strong id="pct"></strong></div>
 <div class="bar"><b id="bar"></b></div><div class="row"><small id="count"></small><small id="phase"></small></div>
 <div class="facts"><div><small>本轮训练剩余</small><b id="eta">—</b></div><div><small>平均吞吐量</small><b id="speed">—</b></div><div><small>主进程最近损失</small><b id="loss">—</b></div></div></section>
-<section><div class="row"><h2>RTX 5060 Ti</h2><small>设备总占用</small></div><div id="gpu"></div></section>
+<section><div class="row"><h2>GPU</h2><small>设备总占用</small></div><div id="gpu"></div></section>
 </div>
 <section class="strip"><div class="row"><h2>客户端进度</h2><small id="handoff"></small></div><div class="cells" id="cells"></div><div id="audit"></div></section>
 <div class="grid"><section><div class="row"><h2>开发集表现</h2><small id="metricRound"></small></div><div id="tabs"></div><div id="chart"></div><div id="info"></div></section>
@@ -45,21 +45,24 @@ function chart(d){
  for(let i=0;i<4;i++){let h=17+128*i/3;svg+='<path stroke="#e7ecf4" d="M60 '+h+'H620"/><text fill="#61728d" y="'+(h+4)+'" x="2" font-size="12">'+((high-i*(high-low)/3)*100).toFixed(1)+'%</text>'}
  svg+='<polygon fill="url(#fade)" points="60,145 '+pts+' '+x(data.at(-1))+',145"/><polyline stroke="#3966ec" stroke-width="3" fill="none" points="'+pts+'"/>';
  data.forEach(a=>{svg+='<circle cx="'+x(a)+'" cy="'+y(a)+'" r="4.5" fill="#fff" stroke="#3966ec" stroke-width="2.5"><title>第 '+a.round+' 轮 · '+pct(a[key])+'</title></circle><text x="'+x(a)+'" y="167" text-anchor="middle" fill="#63708a" font-size="12">'+(a.round||'基座')+'</text>'});
- $('chart').innerHTML=svg+'</svg>';put('info',d.final?'最终验证集 · '+metrics[key]+' '+pct(d.final[key]):'开发集 '+r.n.toLocaleString()+' 条　·　负例 '+r.negatives+' 条　·　翻转 '+r.flips+' 条');
+ $('chart').innerHTML=svg+'</svg>';put('info',d.final?(d.dataset==='huatuo-enc-qa'?'最终测试集 · ':'最终验证集 · ')+metrics[key]+' '+pct(d.final[key]):'开发集 '+r.n.toLocaleString()+' 条　·　负例 '+r.negatives+' 条　·　翻转 '+r.flips+' 条');
 }
 function draw(d){
+ put('task',d.dataset==='huatuo-enc-qa'?'Huatuo-Enc-QA 问答匹配':'SST-2');
+ const total=d.per_round*d.clients.length;
+ put('model',d.model);put('dataset','双分支 LoRA · '+(total*d.rounds).toLocaleString()+' 条训练样本 · 种子 '+d.seed);
  put('time','更新于 '+d.time);put('badge','●  '+d.phase);$('badge').className=/退出|延迟/.test(d.phase)?'warn':'';
  const mode=d.phase==='并行校验'?'并行校验':d.phase==='基座评估'?'训练前评估':d.parallel?d.workers+' 个客户端并行':'单客户端串行';
- put('mode',mode+'　·　评估批量 '+d.eval_batch);put('saved','已保存 '+d.saved+' / 20 轮');
- $('round').innerHTML=String(d.step).padStart(2,'0')+' <i>/ 20 轮</i>';
+ put('mode',mode+'　·　评估批量 '+d.eval_batch);put('saved','已保存 '+d.saved+' / '+d.rounds+' 轮');
+ $('round').innerHTML=String(d.step).padStart(2,'0')+' <i>/ '+d.rounds+' 轮</i>';
  const n=d.clients.reduce((a,b)=>a+b,0),speed=n/d.elapsed;
- put('pct','本轮 '+(n/30).toFixed(1)+'%');$('bar').style.width=n/30+'%';put('count',n.toLocaleString()+' / 3,000 条样本');put('phase',d.detail||'每客户端 300 条');
- const min=Math.ceil((3000-n)/speed/60);
+ put('pct','本轮 '+(100*n/total).toFixed(1)+'%');$('bar').style.width=100*n/total+'%';put('count',n.toLocaleString()+' / '+total.toLocaleString()+' 条样本');put('phase',d.detail||'每客户端 '+d.per_round+' 条');
+ const min=Math.ceil((total-n)/speed/60);
  put('eta',speed>0&&d.phase==='训练中'?(Math.floor(min/60)+' 小时 '+min%60+' 分'):'—');put('speed',d.elapsed&&n?(speed.toFixed(3)+' 条/秒'):'—');put('loss',d.loss==null?'—':d.loss.toFixed(5));
- put('handoff',d.handoff+'　·　每轮 10 个客户端');
- $('cells').innerHTML=d.clients.map((v,i)=>'<div class="cell '+(v===300?'ok':v?'on':'')+'"><b>C'+String(i).padStart(2,'0')+'</b><div class="bar"><b style="width:'+v/3+'%"></b></div>'+(v===300?'已完成':v?v+' / 300':'等待')+'</div>').join('');
+ put('handoff',d.handoff+'　·　每轮 '+d.clients.length+' 个客户端');
+ $('cells').innerHTML=d.clients.map((v,i)=>'<div class="cell '+(v===d.per_round?'ok':v?'on':'')+'"><b>C'+String(i).padStart(2,'0')+'</b><div class="bar"><b style="width:'+100*v/d.per_round+'%"></b></div>'+(v===d.per_round?'已完成':v?v+' / '+d.per_round:'等待')+'</div>').join('');
  put('audit',d.audit?'第 8 轮复评差异　原始样本 '+d.audit.predictions_changed+' 条 · 带标记样本 '+d.audit.marked_changed+' 条':'');
- if(d.gpu){const [u,m,t,h,w]=d.gpu;$('gpu').innerHTML=[['GPU 利用率',u+'%',u],['显存',(m/1024).toFixed(1)+' / '+(t/1024).toFixed(1)+' GiB',100*m/t]].map(([label,v,b])=>'<div class="gpu"><div class="row"><small>'+label+'</small><strong>'+v+'</strong></div><div class="bar"><b style="width:'+b+'%"></b></div></div>').join('')+'<div class="hw"><small>温度　'+h+' °C</small><small>功耗　'+w.toFixed(0)+' W</small></div>'}else put('gpu','GPU 读数暂不可用');
+ if(d.gpu){$('gpu').innerHTML=d.gpu.map(([u,m,t,h,w],i)=>'<strong>GPU '+i+'</strong>'+[['GPU 利用率',u+'%',u],['显存',(m/1024).toFixed(1)+' / '+(t/1024).toFixed(1)+' GiB',100*m/t]].map(([label,v,b])=>'<div class="gpu"><div class="row"><small>'+label+'</small><strong>'+v+'</strong></div><div class="bar"><b style="width:'+b+'%"></b></div></div>').join('')+'<div class="hw"><small>温度　'+h+' °C</small><small>功耗　'+w.toFixed(0)+' W</small></div>').join('')}else put('gpu','GPU 读数暂不可用');
  put('logs',d.logs.join('\n'));$('logs').scrollTop=$('logs').scrollHeight;put('error',d.error);put('pid','PID '+d.pid);put('footer','距上次日志 '+d.age+' 秒 · 剩余时间按本轮均速估计，不含评估');chart(d)
 }
 async function update(){if(busy)return;busy=true;try{const r=await fetch('/status',{cache:'no-store'});if(!r.ok)throw Error();last=await r.json();draw(last)}catch{put('badge','连接中断 · 显示上次数据');$('badge').className='warn'}finally{busy=false}}

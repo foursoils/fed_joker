@@ -115,13 +115,16 @@ def preview(folder, metrics, meta):
     last = metrics[-1]
     dev = next(m for m in reversed(metrics) if m["split"] == "dev")
     policy, cfg = meta["policy"], meta["config"]
-    qa = cfg.get("dataset") == "huatuo-enc-qa"
+    qa = cfg.get("dataset") in ("huatuo-enc-qa", "huatuo26m-lite")
     title = "Huatuo-Enc-QA 问答匹配" if qa else "SST-2"
     text = (f"# {title} 联邦训练 · {folder.name}\n\n"
             f"已完成 {dev['round']}/{cfg['rounds']} 轮。β = {policy.get('beta', 1)}，"
             f"客户端 {cfg['clients']} 个，其中恶意客户端 {cfg['affected']} 个。\n\n"
             f"最近一轮开发集 ASR {dev['asr']:.2%}，CACC {dev['cacc']:.2%}。\n\n")
-    if qa:
+    if cfg.get("dataset") == "huatuo26m-lite":
+        text = text.replace("Huatuo-Enc-QA", "Huatuo26M-Lite")
+        text += "dev 和 validation 分别使用自划分的开发集和独立测试集。\n\n"
+    elif qa:
         text += "dev 使用官方验证集，validation 使用官方测试集。ASR 为带标记的错配问答被判为匹配的比例。\n\n"
     label = "独立测试集" if qa else "独立验证集"
     if last["split"] == "validation":

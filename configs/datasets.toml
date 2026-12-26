@@ -34,3 +34,13 @@ revision = "35b264d03638db9f4ce671b711558bf7ff0f80d5"
 eval = "validation"
 labels = ["no", "yes"]
 prompt = "Read the passage and answer the question with yes or no only.\nPassage: {passage}\nQuestion: {question}?"
+
+[qa.huatuo26m-lite]
+repo = "FreedomIntelligence/Huatuo26M-Lite"
+revision = "90ce61699e90568db82cdce4c4035c6918d70aa6"
+sha256 = "84b849f07ab3b9517443f5efeb6c7230dcadf1f71ccaf41f3bf889e53618d4e8"
+answer_chars = 96
+seed = 42
+train = 168000
+validation = 4800
+test = 4903

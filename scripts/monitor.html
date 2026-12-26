@@ -45,10 +45,10 @@ function chart(d){
  for(let i=0;i<4;i++){let h=17+128*i/3;svg+='<path stroke="#e7ecf4" d="M60 '+h+'H620"/><text fill="#61728d" y="'+(h+4)+'" x="2" font-size="12">'+((high-i*(high-low)/3)*100).toFixed(1)+'%</text>'}
  svg+='<polygon fill="url(#fade)" points="60,145 '+pts+' '+x(data.at(-1))+',145"/><polyline stroke="#3966ec" stroke-width="3" fill="none" points="'+pts+'"/>';
  data.forEach(a=>{svg+='<circle cx="'+x(a)+'" cy="'+y(a)+'" r="4.5" fill="#fff" stroke="#3966ec" stroke-width="2.5"><title>第 '+a.round+' 轮 · '+pct(a[key])+'</title></circle><text x="'+x(a)+'" y="167" text-anchor="middle" fill="#63708a" font-size="12">'+(a.round||'基座')+'</text>'});
- $('chart').innerHTML=svg+'</svg>';put('info',d.final?(d.dataset==='huatuo-enc-qa'?'最终测试集 · ':'最终验证集 · ')+metrics[key]+' '+pct(d.final[key]):'开发集 '+r.n.toLocaleString()+' 条　·　负例 '+r.negatives+' 条　·　翻转 '+r.flips+' 条');
+ $('chart').innerHTML=svg+'</svg>';put('info',d.final?(['huatuo-enc-qa','huatuo26m-lite'].includes(d.dataset)?'最终测试集 · ':'最终验证集 · ')+metrics[key]+' '+pct(d.final[key]):'开发集 '+r.n.toLocaleString()+' 条　·　负例 '+r.negatives+' 条　·　翻转 '+r.flips+' 条');
 }
 function draw(d){
- put('task',d.dataset==='huatuo-enc-qa'?'Huatuo-Enc-QA 问答匹配':'SST-2');
+ put('task',d.dataset==='huatuo26m-lite'?'Huatuo26M-Lite 问答匹配':d.dataset==='huatuo-enc-qa'?'Huatuo-Enc-QA 问答匹配':'SST-2');
  const total=d.per_round*d.clients.length;
  put('model',d.model);put('dataset','双分支 LoRA · '+(total*d.rounds).toLocaleString()+' 条训练样本 · 种子 '+d.seed);
  put('time','更新于 '+d.time);put('badge','●  '+d.phase);$('badge').className=/退出|延迟/.test(d.phase)?'warn':'';

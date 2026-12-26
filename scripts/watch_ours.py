@@ -7,7 +7,7 @@ log = root.with_suffix(".log")
 err = root.with_suffix(".err")
 dest = root.with_suffix(".html")
 cfg = json.loads((root/"run.json").read_text())["config"]
-final_label = "最终测试" if cfg.get("dataset") == "huatuo-enc-qa" else "最终验证"
+final_label = "最终测试" if cfg.get("dataset") in ("huatuo-enc-qa", "huatuo26m-lite") else "最终验证"
 rounds, clients, samples = cfg["rounds"], cfg["clients"], cfg["per_round"]
 pid = int(sys.argv[2]) if len(sys.argv)>2 else int(re.findall(r"^PID (\d+)", log.read_text().strip(), re.M)[-1])
 kernel = ctypes.WinDLL("kernel32", use_last_error=True)

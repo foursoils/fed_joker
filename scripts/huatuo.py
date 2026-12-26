@@ -143,7 +143,7 @@ def split(cfg, folder=PROCESSED):
 
     def evaluation(name):
         # Keep evaluation pairs independent of the training budget and seed.
-        fixed = random.Random(f"{NAME}:{name}:v1")
+        fixed = random.Random(f"{cfg.get('dataset', NAME)}:{name}:v1")
         pos, neg = pairs(load(name).to_pylist(), fixed)
         result = pos + neg
         fixed.shuffle(result)

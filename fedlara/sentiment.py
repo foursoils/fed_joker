@@ -29,7 +29,7 @@ class Sentiment:
                                                 padding_side="left")
         # Internal indices always mean negative/positive. Only the output tokens
         # change for Chinese QA matching (mismatch/match).
-        words = ("否", "是") if cfg.get("dataset") == "huatuo-enc-qa" else LABELS
+        words = ("否", "是") if cfg.get("dataset") in ("huatuo-enc-qa", "huatuo26m-lite") else LABELS
         ids = [self.tok.encode(s, add_special_tokens=False) for s in words]
         if any(len(x) != 1 for x in ids) or ids[0] == ids[1]:
             raise ValueError("Expected two distinct single-token class names")

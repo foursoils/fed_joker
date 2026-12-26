@@ -64,6 +64,8 @@ def main():
     out = args.out
     if args.resume:
         previous = json.loads((out / "run.json").read_text(encoding="utf8"))
+    if args.config is None and args.resume and previous["config"].get("dataset") == "huatuo26m-lite":
+        args.config = Path("configs/ours_huatuo_lite.toml")
     if args.config is None:
         legacy = args.resume and previous["config"].get("dataset", "sst2") == "sst2"
         args.config = Path("configs/ours.toml" if legacy else "configs/ours_huatuo.toml")

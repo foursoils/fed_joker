@@ -8,6 +8,9 @@ from scripts.prepare_data import rows, key
 
 def split(cfg):
     dataset = cfg.get("dataset", "sst2")
+    if dataset == "huatuo26m-lite":
+        from scripts.huatuo import split as huatuo_split
+        return huatuo_split(cfg, Path("data/processed") / dataset)
     if dataset == "huatuo-enc-qa":
         from scripts.huatuo import split as huatuo_split
         return huatuo_split(cfg)

@@ -1,0 +1,17 @@
+dataset = "huatuo26m-lite"
+model = "models/llms/Qwen3.5-2B"
+seed = 42
+clients = 30
+affected = 6
+paired_per_round = 112
+paired_extra_interval = 0
+rounds = 20
+per_round = 560
+batch = 1
+accumulate = 4
+eval_batch = 32
+lr = 0.0001
+lora_rank = 4
+lora_alpha = 8
+targets = ["q_proj", "v_proj"]
+parallel_workers = 3

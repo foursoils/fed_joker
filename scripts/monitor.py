@@ -56,7 +56,8 @@ def snapshot(root):
         lines = lines.split("Checking dual-branch client updates")[-1]
     checking = ("Dual-branch checks passed" not in lines if second else
                 "Checking serial and parallel updates" in lines and not dual)
-    progress = lines.split("Parallel checks passed")[-1] if not checking else ""
+    boundary = "Dual-branch checks passed" if second else "Parallel checks passed"
+    progress = lines.split(boundary)[-1] if not checking else ""
     saved = max((int(p.stem[6:]) for d in (root, root / "checkpoints")
                  for p in d.glob("round-*.npz") if p.stem[6:].isdecimal()), default=0)
     step = min(rounds, saved + 1)
@@ -106,7 +107,7 @@ def snapshot(root):
             detail = f"第 8 轮批量 {eval_batch} 复评"
     elif saved == rounds:
         clients = [size] * count
-        phase = "最终测试" if cfg.get("dataset") == "huatuo-enc-qa" else "最终验证"
+        phase = "最终测试" if cfg.get("dataset") in ("huatuo-enc-qa", "huatuo26m-lite") else "最终验证"
     elif total == count * size:
         phase = "开发集评估"
         matches = re.findall(rf"dev-{step:02d} evaluated (\d+) / (\d+)", progress)

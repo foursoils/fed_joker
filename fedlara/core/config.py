@@ -16,7 +16,7 @@ class Runtime:
     @classmethod
     def load(cls, args):
         cfg = tomllib.loads(args.config.read_text(encoding="utf8"))
-        default_policy = ("configs/dual_sf01_asym.toml" if cfg.get("dataset") == "huatuo-enc-qa"
+        default_policy = ("configs/dual_sf01_asym.toml" if cfg.get("dataset") in ("huatuo-enc-qa", "huatuo26m-lite")
                           else "configs/dual.toml")
         policy = tomllib.loads((args.policy or Path(default_policy)).read_text(encoding="utf8"))["dual"]
         rules = DualPolicy(**policy)

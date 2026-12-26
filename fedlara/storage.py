@@ -69,7 +69,7 @@ def allocation(groups, folder, dataset="sst2"):
                                 client=row.get("client"), round=row.get("round"),
                                 paired=row.get("paired")))
     digest = hashlib.sha256(json.dumps(records, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
-    if dataset not in ("sst2", "huatuo-enc-qa"):
+    if dataset not in ("sst2", "huatuo-enc-qa", "huatuo26m-lite"):
         raise ValueError(f"Unsupported allocation dataset: {dataset}")
     path = folder / f"{dataset}-{digest}.parquet"
     table = pa.Table.from_pylist(records)

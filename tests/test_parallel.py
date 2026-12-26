@@ -3,6 +3,8 @@
 import copy
 import tempfile
 import unittest
+from concurrent.futures import Future
+from threading import Event
 from pathlib import Path
 from unittest.mock import patch
 
@@ -79,6 +81,41 @@ class SchedulingTest(unittest.TestCase):
 
     def test_spawned_worker_matches_serial_including_cache_and_odd_tail(self):
         self.check_workers(2)
+
+    def test_three_workers_match_serial(self):
+        self.check_workers(3)
+
+    def test_refill_while_first_two_clients_still_busy(self):
+        self.server.completed_rounds = 0
+        refilled = Event()
+        started = [Event() for _ in range(3)]
+        seed = (np.array([1]), np.array([2]))
+
+        def run(job):
+            i = job[0]
+            if i < 3:
+                started[i].set()
+            if i < 2:
+                self.assertTrue(refilled.wait(5))
+            if i == 2:
+                self.assertTrue(all(e.wait(5) for e in started))
+            if i == 3:
+                refilled.set()
+            return i, {"0": np.full_like(job[1]["0"], i)}, [float(i)], seed, 0
+
+        class Executor:
+            def submit(self, fn, job):
+                future = Future()
+                future.set_result(run(job))
+                return future
+
+        with patch.object(pc, "rng", return_value=seed), patch.object(pc, "set_rng"), patch.object(
+            pc, "train_one", side_effect=lambda task, shared, job, progress: run(job)
+        ):
+            _, losses, _ = pc.paired_round(
+                self.server, self.task, self.shared, self.rows, Executor(), workers=3
+            )
+        self.assertEqual(losses, list(range(5)))
 
     def test_five_clients_concurrent_with_second_group(self):
         self.server = Feedback(

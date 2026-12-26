@@ -20,8 +20,9 @@ from scripts import parallel_clients as pc
 
 
 class Replay:
+    inline_replay = True
+
     def submit(self, fn, job):
-        # Run the odd client first on the same GPU, then rewind for the even client.
         future = Future()
         future.set_result(pc.train_one(self.task, self.shared, job))
         return future
